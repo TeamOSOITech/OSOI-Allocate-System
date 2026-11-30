@@ -1750,7 +1750,12 @@ export default function Profile({ onLogout }: ProfileProps) {
                 }),
             });
             const json = await res.json();
-            if (!res.ok || !json.success) throw new Error(json.message || "Failed to submit work");
+            if (!res.ok || !json.success) {
+                // Someone else (the employee or a manager) submitted it first:
+                // show who/what/when (from the server) and refresh the screen.
+                if (json.code === "ALREADY_SUBMITTED") loadAll();
+                throw new Error(json.message || "Failed to submit work");
+            }
             const submittedCaseNo = selected.caseNumber;
             const submittedLabel = outcomeLabel(submitType || null);
             setSelectedId(null);
@@ -1789,7 +1794,10 @@ export default function Profile({ onLogout }: ProfileProps) {
                 }),
             });
             const json = await res.json();
-            if (!res.ok || !json.success) throw new Error(json.message || "Failed to submit work");
+            if (!res.ok || !json.success) {
+                if (json.code === "ALREADY_SUBMITTED") loadAll(); // see handleSubmitWork
+                throw new Error(json.message || "Failed to submit work");
+            }
             setRowTypeById((prev) => {
                 const next = { ...prev };
                 delete next[c.id];
@@ -2723,12 +2731,17 @@ export default function Profile({ onLogout }: ProfileProps) {
             });
             const json = await safeJson(res);
             if (!res.ok || !json.success) {
+                if (json.code === "ALREADY_SUBMITTED") loadAll(); // see handleSubmitWork
                 throw new Error(json.message || "Bulk submit failed");
             }
             const submittedCount = json.data?.submittedCount ?? bulkRowsToSubmit.length;
             closeBulkModal();
+            // some cases may have been submitted by someone else meanwhile: the
+            // server's message names how many were skipped
             showToast(
-                `${submittedCount} case${submittedCount === 1 ? "" : "s"} submitted successfully.`
+                json.data?.skippedCount
+                    ? json.message
+                    : `${submittedCount} case${submittedCount === 1 ? "" : "s"} submitted successfully.`
             );
             await loadAll();
         } catch (err: any) {

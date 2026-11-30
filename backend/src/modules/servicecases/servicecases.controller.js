@@ -3704,6 +3704,52 @@ function getActingEmployeeId(req) {
 // never leave a half-filled client behind.
 // Add-only: a client / subclient already on the case is never replaced here.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// SUBMIT CONFLICTS
+// A case can be submitted by the employee AND (on their behalf) by a
+// Super Admin / Ops Manager from the employee's profile. Without a guard the
+// slower of the two would silently overwrite the first one. So a submit now
+// only succeeds while the case is STILL pending, and the loser gets a clear
+// 409 saying who already submitted it, as what, and when.
+// ------------------------------------------------------------
+const PENDING_FILTER = "submission_status.is.null,submission_status.eq.PENDING";
+
+const SUBMISSION_TYPE_LABELS = {
+  COMPLETED: "Completed",
+  DONE_BY_TEAM: "Completed by Team",
+  DONE_BY_CLIENT: "Completed by Client",
+  QUERY: "Query",
+  OUT_OF_SCOPE: "Out of Scope",
+};
+
+async function describeAlreadySubmitted(row, organizationId) {
+  const label =
+    SUBMISSION_TYPE_LABELS[row.submission_type] ||
+    row.submission_type ||
+    "submitted";
+  let by = "someone else";
+  if (row.submitted_by) {
+    const names = await getEmployeeNameMap([row.submitted_by], organizationId);
+    by = names[row.submitted_by] || by;
+  }
+  let when = "";
+  if (row.submitted_at) {
+    when = new Date(row.submitted_at).toLocaleString("en-IN", {
+      timeZone: process.env.APP_TIMEZONE || "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+  }
+  return (
+    `${row.case_number} was already submitted as "${label}" by ${by}` +
+    (when ? ` at ${when}` : "") +
+    `. Nothing was changed - your screen will refresh to show the latest.`
+  );
+}
+
 async function prepareClientForSubmit(existing, input, organizationId) {
   const fields = {};
   let clientId = existing.client_id ? String(existing.client_id) : "";
@@ -3790,7 +3836,9 @@ async function submitServiceCase(req, res) {
     // The case must exist for this employee, and needs a client.
     const { data: existing, error: existingError } = await supabase
       .from("service_cases")
-      .select("id, case_number, product_id, client_id, subclient_id")
+      .select(
+        "id, case_number, product_id, client_id, subclient_id, submission_status, submission_type, submitted_at, submitted_by",
+      )
       .eq("id", id)
       .eq("organization_id", req.user.organizationId)
       .eq("assigned_employee_id", acting.employeeId)
@@ -3803,6 +3851,17 @@ async function submitServiceCase(req, res) {
           acting.employeeId === req.user.userId
             ? "Case not found or not assigned to you."
             : "Case not found or not assigned to this employee.",
+      });
+    }
+    // Already submitted (by the employee, or by a manager on their behalf).
+    if (existing.submission_status === "SUBMITTED") {
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_SUBMITTED",
+        message: await describeAlreadySubmitted(
+          existing,
+          req.user.organizationId,
+        ),
       });
     }
     const clientPrep = await prepareClientForSubmit(
@@ -3836,10 +3895,29 @@ async function submitServiceCase(req, res) {
       // (or, for Super Admin / Ops Manager, to the employee they are
       // acting for), regardless of what id is in the URL.
       .eq("assigned_employee_id", acting.employeeId)
+      // ATOMIC: only while still pending. If the other person's submit landed
+      // between our read above and this write, this matches no row.
+      .or(PENDING_FILTER)
       .select()
       .maybeSingle();
     if (error) throw error;
     if (!data) {
+      // Lost a race? Re-read to see whether it got submitted meanwhile.
+      const { data: now } = await supabase
+        .from("service_cases")
+        .select(
+          "id, case_number, submission_status, submission_type, submitted_at, submitted_by",
+        )
+        .eq("id", id)
+        .eq("organization_id", req.user.organizationId)
+        .maybeSingle();
+      if (now && now.submission_status === "SUBMITTED") {
+        return res.status(409).json({
+          success: false,
+          code: "ALREADY_SUBMITTED",
+          message: await describeAlreadySubmitted(now, req.user.organizationId),
+        });
+      }
       return res.status(404).json({
         success: false,
         message:
@@ -4296,7 +4374,9 @@ async function bulkSubmitServiceCases(req, res) {
     )) {
       const { data: rows, error: rowsError } = await supabase
         .from("service_cases")
-        .select("id, case_number, product_id, client_id, subclient_id")
+        .select(
+          "id, case_number, product_id, client_id, subclient_id, submission_status",
+        )
         .in("id", idChunk)
         .eq("organization_id", req.user.organizationId)
         .eq("assigned_employee_id", acting.employeeId);
@@ -4304,9 +4384,14 @@ async function bulkSubmitServiceCases(req, res) {
       (rows || []).forEach((r) => (existingById[String(r.id)] = r));
     }
     const clientFieldsById = {};
+    const alreadyDone = [];
     for (const it of cleaned) {
       const existing = existingById[it.id];
       if (!existing) continue; // not this employee's case: skipped below
+      if (existing.submission_status === "SUBMITTED") {
+        alreadyDone.push(existing.case_number); // someone got there first
+        continue;
+      }
       const prep = await prepareClientForSubmit(
         existing,
         it,
@@ -4341,16 +4426,32 @@ async function bulkSubmitServiceCases(req, res) {
           .eq("id", it.id)
           .eq("organization_id", req.user.organizationId)
           .eq("assigned_employee_id", acting.employeeId)
-          .select("id");
+          .or(PENDING_FILTER) // atomic: never overwrite a submit that just landed
+          .select("id, case_number");
         if (error) throw error;
         if (data && data.length > 0) submittedCount++;
+        else if (existingById[it.id])
+          alreadyDone.push(existingById[it.id].case_number);
       }),
     );
 
+    const skipped = [...new Set(alreadyDone)];
+    if (submittedCount === 0 && skipped.length > 0) {
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_SUBMITTED",
+        message: `${skipped.length === 1 ? skipped[0] + " was" : skipped.length + " cases were"} already submitted by someone else. Nothing was changed - your screen will refresh.`,
+      });
+    }
+
     res.json({
       success: true,
-      message: `${submittedCount} case(s) submitted.`,
-      data: { submittedCount },
+      message:
+        `${submittedCount} case(s) submitted.` +
+        (skipped.length
+          ? ` ${skipped.length} skipped - already submitted by someone else (${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? ", ..." : ""}).`
+          : ""),
+      data: { submittedCount, skippedCount: skipped.length },
     });
   } catch (err) {
     console.error("bulkSubmitServiceCases error:", err);
