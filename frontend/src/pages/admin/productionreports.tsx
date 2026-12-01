@@ -517,8 +517,6 @@ export default function ProductionReport() {
 
     // Which summary the cards show (Client / Employee / Daily).
     const [viewMode, setViewMode] = useState<"client" | "employee" | "daily">("client");
-    // Range = today only -> client cards are replaced by Work-wise totals.
-    const isToday = fromDate === todayStr() && toDate === todayStr();
     // The month shown in the Month picker. Empty when From / To were edited
     // by hand into a range that is not exactly one whole month.
     const selectedMonth = (() => {
@@ -527,6 +525,11 @@ export default function ProductionReport() {
         const r = monthRange(ym);
         return fromDate === r.from && toDate === r.to ? ym : "";
     })();
+    // Range = today only -> client cards are replaced by Work-wise totals.
+    // BUT not when the range is a whole-month pick: on the 1st of a month,
+    // "this month" is also just today, and the Client / Employee / Daily tabs
+    // must stay.
+    const isToday = fromDate === todayStr() && toDate === todayStr() && !selectedMonth;
     const effectiveView: ViewMode = isToday ? "work" : viewMode;
 
     const [error, setError] = useState("");

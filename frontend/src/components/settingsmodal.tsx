@@ -154,6 +154,8 @@ export default function SettingsModal({
     const [leadsDownloading, setLeadsDownloading] = useState(false);
     const [leadsError, setLeadsError] = useState("");
     const [leadsStats, setLeadsStats] = useState<{ last24h: number; total: number } | null>(null);
+    // Which box is selected for download: nothing / last 24 hours / all leads.
+    const [leadsRange, setLeadsRange] = useState<"24h" | "all" | null>(null);
     const [narrow, setNarrow] = useState(
         typeof window !== "undefined" ? window.innerWidth < 640 : false
     );
@@ -308,6 +310,8 @@ export default function SettingsModal({
     // Counts (last 24 hours + total) each time the Leads section is opened.
     useEffect(() => {
         if (!open || !canViewLeads || section !== "leads") return;
+        setLeadsRange(null);
+        setLeadsError("");
         let alive = true;
         (async () => {
             try {
@@ -324,17 +328,20 @@ export default function SettingsModal({
     }, [open, canViewLeads, section]);
 
     const downloadLeads = async () => {
-        if (leadsDownloading) return;
+        if (leadsDownloading || !leadsRange) return;
+        const range = leadsRange;
         setLeadsDownloading(true);
         setLeadsError("");
         try {
-            const res = await authFetch(`${API_BASE}/api/leads/export`, { cache: "no-store" });
+            const res = await authFetch(`${API_BASE}/api/leads/export?range=${range}`, {
+                cache: "no-store",
+            });
             if (!res.ok) throw new Error("Could not download the leads. Please try again.");
             const blob = await res.blob();
             const href = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = href;
-            a.download = `leads_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            a.download = `leads_${range === "24h" ? "last24h" : "all"}_${new Date().toISOString().slice(0, 10)}.xlsx`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -1094,135 +1101,140 @@ export default function SettingsModal({
                         {section === "leads" && canViewLeads && (
                             <>
                                 <h4 style={s.h2}>Leads</h4>
-                                <p style={s.sub}>
-                                    Everyone who submitted <b>Book a Demo</b> on the landing page.
-                                    Download all of them as an Excel file — newest first, with name,
-                                    organisation, employees, email, contact and the date.
+                                <p style={{ ...s.sub, margin: "0 0 12px" }}>
+                                    <b>Book a Demo</b> requests from the landing page. Select{" "}
+                                    <b>Last 24 hours</b> or <b>Total leads</b>, then download.
                                 </p>
                                 {leadsStats && (
                                     <div
-                                        style={{
-                                            display: "flex",
-                                            gap: 12,
-                                            flexWrap: "wrap",
-                                            marginBottom: 14,
-                                        }}
+                                        role="radiogroup"
+                                        aria-label="Leads to download"
+                                        style={{ display: "flex", gap: 10, marginBottom: 10 }}
                                     >
-                                        <div
-                                            style={{
-                                                flex: 1,
-                                                minWidth: 180,
-                                                padding: "14px 16px",
-                                                borderRadius: 14,
-                                                border: "1px solid #E6E9F3",
-                                                background:
-                                                    leadsStats.last24h > 0 ? "#F0FDF9" : "#fff",
-                                            }}
-                                        >
-                                            <div
-                                                style={{
-                                                    fontSize: 12.5,
-                                                    color: "#6b7a90",
-                                                    fontWeight: 600,
-                                                }}
-                                            >
-                                                Last 24 hours
-                                            </div>
-                                            <div
-                                                style={{
-                                                    fontSize: leadsStats.last24h > 0 ? 30 : 16,
-                                                    fontWeight: 800,
-                                                    color: "#16233a",
-                                                    marginTop: 4,
-                                                    lineHeight: 1.2,
-                                                }}
-                                            >
-                                                {leadsStats.last24h > 0
-                                                    ? leadsStats.last24h
-                                                    : "No leads"}
-                                            </div>
-                                            <div
-                                                style={{
-                                                    fontSize: 12.5,
-                                                    color: "#6b7a90",
-                                                    marginTop: 2,
-                                                }}
-                                            >
-                                                {leadsStats.last24h > 0
-                                                    ? leadsStats.last24h === 1
+                                        {[
+                                            {
+                                                key: "24h" as const,
+                                                label: "Last 24 hours",
+                                                value: leadsStats.last24h,
+                                                note:
+                                                    leadsStats.last24h === 1
                                                         ? "lead received"
-                                                        : "leads received"
-                                                    : "received in the last 24 hours"}
-                                            </div>
-                                        </div>
-                                        <div
-                                            style={{
-                                                flex: 1,
-                                                minWidth: 180,
-                                                padding: "14px 16px",
-                                                borderRadius: 14,
-                                                border: "1px solid #E6E9F3",
-                                                background: "#fff",
-                                            }}
-                                        >
-                                            <div
-                                                style={{
-                                                    fontSize: 12.5,
-                                                    color: "#6b7a90",
-                                                    fontWeight: 600,
-                                                }}
-                                            >
-                                                Total leads
-                                            </div>
-                                            <div
-                                                style={{
-                                                    fontSize: 30,
-                                                    fontWeight: 800,
-                                                    color: "#16233a",
-                                                    marginTop: 4,
-                                                    lineHeight: 1.2,
-                                                }}
-                                            >
-                                                {leadsStats.total}
-                                            </div>
-                                            <div
-                                                style={{
-                                                    fontSize: 12.5,
-                                                    color: "#6b7a90",
-                                                    marginTop: 2,
-                                                }}
-                                            >
-                                                since the beginning
-                                            </div>
-                                        </div>
+                                                        : "leads received",
+                                            },
+                                            {
+                                                key: "all" as const,
+                                                label: "Total leads",
+                                                value: leadsStats.total,
+                                                note: "since the beginning",
+                                            },
+                                        ].map((t) => {
+                                            const on = leadsRange === t.key;
+                                            return (
+                                                <div
+                                                    key={t.key}
+                                                    role="radio"
+                                                    aria-checked={on}
+                                                    tabIndex={0}
+                                                    onClick={() => setLeadsRange(t.key)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === "Enter" || e.key === " ") {
+                                                            e.preventDefault();
+                                                            setLeadsRange(t.key);
+                                                        }
+                                                    }}
+                                                    style={{
+                                                        flex: 1,
+                                                        minWidth: 0,
+                                                        boxSizing: "border-box",
+                                                        padding: "8px 12px",
+                                                        borderRadius: 12,
+                                                        cursor: "pointer",
+                                                        border: on
+                                                            ? `2px solid ${BRAND.blue}`
+                                                            : "2px solid #E6E9F3",
+                                                        background: on ? `${BRAND.blue}14` : "#fff",
+                                                    }}
+                                                >
+                                                    <div
+                                                        style={{
+                                                            fontSize: 12,
+                                                            color: "#6b7a90",
+                                                            fontWeight: 600,
+                                                        }}
+                                                    >
+                                                        {t.label}
+                                                    </div>
+                                                    <div
+                                                        style={{
+                                                            display: "flex",
+                                                            alignItems: "baseline",
+                                                            gap: 6,
+                                                            marginTop: 2,
+                                                        }}
+                                                    >
+                                                        <span
+                                                            style={{
+                                                                fontSize: 22,
+                                                                fontWeight: 800,
+                                                                color: "#16233a",
+                                                                lineHeight: 1.2,
+                                                            }}
+                                                        >
+                                                            {t.value}
+                                                        </span>
+                                                        <span
+                                                            style={{
+                                                                fontSize: 11.5,
+                                                                color: "#6b7a90",
+                                                            }}
+                                                        >
+                                                            {t.note}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 )}
-                                <div style={s.card}>
-                                    <div style={{ minWidth: 0 }}>
-                                        <div style={{ fontWeight: 600, fontSize: 14 }}>
-                                            All leads (.xlsx)
-                                        </div>
-                                        <div
-                                            style={{ fontSize: 13, color: "#6b7a90", marginTop: 4 }}
-                                        >
-                                            Includes every lead saved so far.
+                                <div style={{ ...s.card, padding: "10px 14px", gap: 12 }}>
+                                    <div style={{ minWidth: 0, fontSize: 13, color: "#6b7a90" }}>
+                                        <span style={{ fontWeight: 600, color: "#16233a" }}>
+                                            {leadsRange === "24h"
+                                                ? "Last 24 hours (.xlsx)"
+                                                : leadsRange === "all"
+                                                  ? "All leads (.xlsx)"
+                                                  : "Leads (.xlsx)"}
+                                        </span>
+                                        <div style={{ marginTop: 2 }}>
+                                            {leadsRange === "24h"
+                                                ? "Only leads from the last 24 hours."
+                                                : leadsRange === "all"
+                                                  ? "Every lead saved so far."
+                                                  : "Select an option above to enable download."}
                                         </div>
                                     </div>
                                     <button
                                         type="button"
                                         onClick={downloadLeads}
-                                        disabled={leadsDownloading}
+                                        disabled={leadsDownloading || !leadsRange}
                                         style={{
-                                            padding: "10px 16px",
+                                            padding: "8px 14px",
                                             borderRadius: 10,
                                             border: "none",
                                             background: BRAND.blue,
                                             color: "#fff",
                                             fontWeight: 600,
-                                            fontSize: 14,
+                                            fontSize: 13.5,
                                             whiteSpace: "nowrap",
-                                            cursor: leadsDownloading ? "default" : "pointer",
-                                            opacity: leadsDownloading ? 0.7 : 1,
+                                            cursor:
+                                                leadsDownloading || !leadsRange
+                                                    ? "not-allowed"
+                                                    : "pointer",
+                                            opacity: leadsDownloading
+                                                ? 0.7
+                                                : !leadsRange
+                                                  ? 0.45
+                                                  : 1,
                                         }}
                                     >
                                         <i className="ti ti-download" />{" "}
@@ -1230,7 +1242,7 @@ export default function SettingsModal({
                                     </button>
                                 </div>
                                 {leadsError && (
-                                    <p style={{ color: "#DC2626", fontSize: 13, marginTop: 12 }}>
+                                    <p style={{ color: "#DC2626", fontSize: 13, marginTop: 10 }}>
                                         {leadsError}
                                     </p>
                                 )}

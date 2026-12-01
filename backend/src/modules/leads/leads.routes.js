@@ -17,7 +17,8 @@
 // Global Admin (SUPER_ADMIN) can read them:
 //   GET /api/leads/access -> { canViewLeads }
 //   GET /api/leads/stats  -> { last24h, total }
-//   GET /api/leads/export -> Excel (.xlsx) of all leads (403 for everyone else)
+//   GET /api/leads/export?range=24h|all -> Excel (.xlsx) of the chosen leads
+//                                          (403 for everyone else)
 
 const router = require("express").Router();
 const rateLimit = require("express-rate-limit");
@@ -300,19 +301,35 @@ router.get("/stats", authenticate, requireLeadsViewer, async (req, res) => {
   }
 });
 
-// Excel download of EVERY lead, newest first — same column order as always:
+// Excel download, newest first — same column order as always:
 // #, Name, Organisation, Employees, Email, Contact, Requested on.
+//   ?range=24h -> only leads from the last 24 hours
+//   ?range=all -> every lead
+// No / unknown range -> 400 (the screen keeps the button disabled until the
+// admin picks one, so this only guards direct calls).
 router.get("/export", authenticate, requireLeadsViewer, async (req, res) => {
   try {
     res.set("Cache-Control", "no-store");
+
+    const range = String(req.query.range || "").toLowerCase();
+    if (range !== "24h" && range !== "all") {
+      return res.status(400).json({
+        success: false,
+        message: "Choose what to download: last 24 hours or all leads.",
+      });
+    }
+    const since =
+      range === "24h"
+        ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+        : null;
 
     // Read all rows (Supabase returns at most ~1000 per request).
     const PAGE = 1000;
     const rows = [];
     for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabase
-        .from("demo_requests")
-        .select("*")
+      let q = supabase.from("demo_requests").select("*");
+      if (since) q = q.gte("created_at", since);
+      const { data, error } = await q
         .order("created_at", { ascending: false })
         .range(from, from + PAGE - 1);
       if (error) throw error;
@@ -368,7 +385,7 @@ router.get("/export", authenticate, requireLeadsViewer, async (req, res) => {
     );
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="leads_${stamp}.xlsx"`,
+      `attachment; filename="leads_${range === "24h" ? "last24h_" : "all_"}${stamp}.xlsx"`,
     );
     return res.send(Buffer.from(buf));
   } catch (err) {
