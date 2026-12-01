@@ -5054,6 +5054,9 @@ async function listMyMissedCases(req, res) {
         workDate: r.work_date,
         allocatedAt: r.allocated_at,
         returnedAt: r.returned_at,
+        // false = allocated to the employee but never accepted
+        wasAccepted: r.was_accepted !== false,
+        returnReason: r.return_reason || null,
       })),
     });
   } catch (err) {
@@ -5126,25 +5129,11 @@ async function listTeamMissedYesterday(req, res) {
       if (teamIds) q = q.in("employee_id", teamIds.map(String));
       return q.limit(5000);
     };
-    const CASE_LOG_COLS =
-      "id, case_id, case_number, product_id, client_id, subclient_id, employee_id, allocated_at";
-    // is_urgent is optional: if the column is not created yet, retry without it
-    const caseLogWithUrgent = async () => {
-      const r = await logQuery(
-        "case_carryover_log",
-        `${CASE_LOG_COLS}, is_urgent`,
-      );
-      if (r?.error && /is_urgent/i.test(r.error.message || "")) {
-        return logQuery("case_carryover_log", CASE_LOG_COLS);
-      }
-      return r;
-    };
+    // "*" so is_urgent / was_accepted / return_reason come along whenever
+    // those columns exist (and nothing breaks when they do not yet)
     const [casesRes, countsRes] = await Promise.all([
-      caseLogWithUrgent(),
-      logQuery(
-        "case_count_carryover_log",
-        "id, count_id, product_id, client_id, subclient_id, employee_id, allocated_at, returned_quantity",
-      ),
+      logQuery("case_carryover_log", "*"),
+      logQuery("case_count_carryover_log", "*"),
     ]);
     if (casesRes.error) throw casesRes.error;
     if (countsRes.error) throw countsRes.error;
@@ -5204,6 +5193,8 @@ async function listTeamMissedYesterday(req, res) {
         caseNumber: r.case_number || null,
         isUrgent: !!r.is_urgent,
         quantity: 1,
+        wasAccepted: r.was_accepted !== false,
+        returnReason: r.return_reason || null,
         allocatedAt: r.allocated_at || null,
         productName: productMap[r.product_id] || null,
         clientName: clientMap[r.client_id] || null,
@@ -5220,6 +5211,8 @@ async function listTeamMissedYesterday(req, res) {
         kind: "COUNT",
         caseNumber: null,
         quantity: qty,
+        wasAccepted: r.was_accepted !== false,
+        returnReason: r.return_reason || null,
         allocatedAt: r.allocated_at || null,
         productName: productMap[r.product_id] || null,
         clientName: clientMap[r.client_id] || null,
@@ -5343,6 +5336,8 @@ async function listCarryoverHistory(req, res) {
         employeeName: empMap[r.employee_id] || null,
         allocatedAt: r.allocated_at,
         returnedAt: r.returned_at,
+        wasAccepted: r.was_accepted !== false,
+        returnReason: r.return_reason || null,
       })),
     });
   } catch (err) {

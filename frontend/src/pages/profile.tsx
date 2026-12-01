@@ -298,8 +298,18 @@ type CaseRow = {
     // on an earlier day, was still pending when that day ended, and has
     // since been returned to the pool. No Submit option.
     missed?: boolean;
+    // history rows: false = allocated to me but I never accepted it
+    wasAccepted?: boolean;
+    returnReason?: string | null;
     returnedAt?: string | null;
 };
+
+function notAcceptedNote(reason?: string | null) {
+    if (reason === "DECLINED") return "You declined · returned to pool";
+    if (reason === "NOT_ACCEPTED_AUTO_RETURN")
+        return "Allocated, not accepted in time · returned to pool";
+    return "Allocated, but not accepted · returned to pool";
+}
 
 function isSubmitted(c: CaseRow) {
     return c.submissionStatus === "SUBMITTED";
@@ -414,6 +424,9 @@ type MyCountRow = {
     // NEW: read-only history row — these units were allocated to me on an
     // earlier day, never got their case numbers and went back to the pool.
     missed?: boolean;
+    // history rows: false = allocated to me but I never accepted it
+    wasAccepted?: boolean;
+    returnReason?: string | null;
     // history row whose count was finished by someone else afterwards
     countDone?: boolean;
     // history rows: the count this row belongs to
@@ -675,7 +688,7 @@ export default function Profile({ onLogout }: ProfileProps) {
         null
     );
     // Top 5 cards: "daily" = today only, "monthly" = whole current month.
-    const [statPeriod, setStatPeriod] = useState<"daily" | "monthly">("daily");
+    const [statPeriod, setStatPeriod] = useState<"daily" | "monthly" | "lastMonth">("daily");
     const detailRef = useRef<HTMLDivElement>(null);
 
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -960,6 +973,8 @@ export default function Profile({ onLogout }: ProfileProps) {
                         // as history, but do not count it as pending
                         countDone: !!row.countDone,
                         returnedAt: row.returnedAt ?? null,
+                        wasAccepted: row.wasAccepted !== false,
+                        returnReason: row.returnReason ?? null,
                     }))
                 );
             }
@@ -1055,6 +1070,8 @@ export default function Profile({ onLogout }: ProfileProps) {
                         subclientName: row.subclientName ?? null,
                         missed: true,
                         returnedAt: row.returnedAt ?? null,
+                        wasAccepted: row.wasAccepted !== false,
+                        returnReason: row.returnReason ?? null,
                     }))
                 );
             }
@@ -1521,9 +1538,14 @@ export default function Profile({ onLogout }: ProfileProps) {
     //   daily   = only work allocated TODAY
     //   monthly = everything allocated this calendar month (a new month
     //             starts from 0)
+    //   lastMonth = everything allocated in the previous calendar month
     const topStats = useMemo(() => {
         const today = todayStr();
-        const month = today.slice(0, 7);
+        const [ty, tm] = today.split("-").map(Number);
+        // previous calendar month (Jan -> Dec of the year before)
+        const prev = new Date(ty, tm - 2, 1);
+        const lastMonthYm = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+        const month = statPeriod === "lastMonth" ? lastMonthYm : today.slice(0, 7);
         const inMonth = (a?: string | null, w?: string | null) => {
             const d = allocDay(a, w) || "";
             return statPeriod === "daily" ? d === today : d.slice(0, 7) === month;
@@ -1551,7 +1573,9 @@ export default function Profile({ onLogout }: ProfileProps) {
             pendingCases: monthCases.length - submittedList.length,
             allocatedMins,
             utilisedMins,
-            monthName: new Date().toLocaleString("en-US", { month: "long" }),
+            monthName: (statPeriod === "lastMonth" ? prev : new Date()).toLocaleString("en-US", {
+                month: "long",
+            }),
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [todaysCases, pastCases, myCounts, productAmp, statPeriod]);
@@ -3492,7 +3516,9 @@ export default function Profile({ onLogout }: ProfileProps) {
                                 <select
                                     value={statPeriod}
                                     onChange={(e) => {
-                                        setStatPeriod(e.target.value as "daily" | "monthly");
+                                        setStatPeriod(
+                                            e.target.value as "daily" | "monthly" | "lastMonth"
+                                        );
                                         setOpenCard(null);
                                     }}
                                     aria-label="Stats period"
@@ -3511,6 +3537,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                                 >
                                     <option value="daily">Daily</option>
                                     <option value="monthly">Monthly</option>
+                                    <option value="lastMonth">Last Month</option>
                                 </select>
                             </div>
                         )}
@@ -4380,7 +4407,10 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                                     >
                                                                                         ●{" "}
                                                                                         {mc.missed
-                                                                                            ? "Not submitted"
+                                                                                            ? mc.wasAccepted ===
+                                                                                              false
+                                                                                                ? "Not accepted"
+                                                                                                : "Not submitted"
                                                                                             : done
                                                                                               ? "All added"
                                                                                               : "Allocated"}
@@ -4720,15 +4750,22 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                                     styles.statusMissed
                                                                                 }
                                                                             >
-                                                                                Missed
+                                                                                {c.wasAccepted ===
+                                                                                false
+                                                                                    ? "Not accepted"
+                                                                                    : "Missed"}
                                                                             </span>
                                                                             <div
                                                                                 style={
                                                                                     styles.smallMuted
                                                                                 }
                                                                             >
-                                                                                Not submitted ·
-                                                                                returned to pool
+                                                                                {c.wasAccepted ===
+                                                                                false
+                                                                                    ? notAcceptedNote(
+                                                                                          c.returnReason
+                                                                                      )
+                                                                                    : "Not submitted · returned to pool"}
                                                                             </div>
                                                                         </div>
                                                                     ) : submitted ? (
@@ -7906,6 +7943,8 @@ function TeamQueriesPopup({
 // small pill stays on screen so it can be reopened.
 type MissedItem = {
     kind: "CASE" | "COUNT";
+    // false = allocated but never accepted (declined / not accepted in time)
+    wasAccepted?: boolean;
     caseNumber: string | null;
     isUrgent?: boolean; // allocated through "Anything Urgent"
     quantity: number;
@@ -8443,6 +8482,20 @@ function MissedSubmissionPopup({
                                                                 .filter(Boolean)
                                                                 .join(" · ") || "-"}
                                                         </span>
+                                                        {it.wasAccepted === false && (
+                                                            <span
+                                                                style={{
+                                                                    fontSize: 11,
+                                                                    fontWeight: 700,
+                                                                    color: "#B45309",
+                                                                    background: "#FEF3C7",
+                                                                    borderRadius: 6,
+                                                                    padding: "2px 8px",
+                                                                }}
+                                                            >
+                                                                Not accepted
+                                                            </span>
+                                                        )}
                                                         <span
                                                             style={{
                                                                 marginLeft: "auto",
@@ -8975,7 +9028,13 @@ function MobileRow({
                               : styles.statusPending
                     }
                 >
-                    {c.missed ? "Missed" : submitted ? "Submitted" : "Pending"}
+                    {c.missed
+                        ? c.wasAccepted === false
+                            ? "Not accepted"
+                            : "Missed"
+                        : submitted
+                          ? "Submitted"
+                          : "Pending"}
                 </span>
             </div>
             <div style={styles.mobileMetaRow}>
@@ -9001,7 +9060,9 @@ function MobileRow({
             <div style={{ margin: "6px 0" }}>{clientCell}</div>
             {c.missed ? (
                 <div style={styles.smallMuted}>
-                    Assigned to you but left pending — returned to pool
+                    {c.wasAccepted === false
+                        ? notAcceptedNote(c.returnReason)
+                        : "Assigned to you but left pending — returned to pool"}
                 </div>
             ) : readOnly ? null : isOpenQuery(c) ? (
                 <button type="button" style={styles.rowSubmitBtn} onClick={onResolveQuery}>

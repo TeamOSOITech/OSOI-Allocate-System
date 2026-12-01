@@ -1221,6 +1221,8 @@ async function listMyMissedCounts(req, res) {
         allocatedAt: r.allocated_at,
         returnedAt: r.returned_at,
         returnedQuantity: r.returned_quantity,
+        wasAccepted: r.was_accepted !== false,
+        returnReason: r.return_reason || null,
         addedQuantity:
           addedBy.get(`${r.count_id}|${new Date(r.allocated_at).getTime()}`) ||
           0,
@@ -1318,6 +1320,8 @@ async function listCountCarryoverHistory(req, res) {
         allocatedAt: r.allocated_at,
         returnedAt: r.returned_at,
         returnedQuantity: r.returned_quantity,
+        wasAccepted: r.was_accepted !== false,
+        returnReason: r.return_reason || null,
       })),
     });
   } catch (err) {

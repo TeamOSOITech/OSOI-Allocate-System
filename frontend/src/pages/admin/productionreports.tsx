@@ -1164,6 +1164,113 @@ export default function ProductionReport() {
         return Array.from(map.values()).sort((a, b) => b.mins - a.mins);
     }, [cardCases, cardCounts, ampOf]);
 
+    // NEW: EMPLOYEE SUMMARY. Search an employee's name (or pick him in the
+    // Employee filter) and the selected month shows everything about him in
+    // one place, with Efficiency.
+    //   Efficiency = Time Utilised / Allocated time (same as the Profile page)
+    //     Allocated time = allocated cases x service AMP (+ units still
+    //                      waiting for a case number x AMP)
+    //     Time Utilised  = COMPLETED cases x service AMP
+    const empSummaries = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        const selectedName = employeeId
+            ? (employees.find((e) => String(e.id) === String(employeeId))?.name || "").trim()
+            : "";
+        if (!q && !selectedName) return [];
+
+        const all = new Set<string>();
+        cardCases.forEach((c) => {
+            const n = (c.assignedEmployeeName || "").trim();
+            if (n) all.add(n);
+        });
+        cardCounts.forEach((c) =>
+            c.allocations.forEach((a) => {
+                const n = (a.employeeName || "").trim();
+                if (n && a.quantity > 0) all.add(n);
+            })
+        );
+        const names = (
+            selectedName
+                ? [selectedName]
+                : Array.from(all).filter((n) => n.toLowerCase().includes(q))
+        )
+            .sort((a, b) => a.localeCompare(b))
+            .slice(0, 6);
+
+        const effOf = (used: number, alloc: number) =>
+            alloc > 0 ? Math.round((used / alloc) * 100) : null;
+
+        return names.map((name) => {
+            const mine = cardCases.filter((c) => (c.assignedEmployeeName || "").trim() === name);
+            const submitted = mine.filter((c) => c.submissionStatus === "SUBMITTED");
+            const count = (t: string) => mine.filter((c) => c.submissionType === t).length;
+
+            let waiting = 0;
+            let waitingMins = 0;
+            cardCounts.forEach((c) =>
+                c.allocations.forEach((a) => {
+                    if ((a.employeeName || "").trim() !== name) return;
+                    const r = Math.max(0, a.quantity - a.fulfilledQuantity);
+                    if (r <= 0) return;
+                    waiting += r;
+                    waitingMins += r * ampOf(c.productId);
+                })
+            );
+
+            const allocMins = mine.reduce((sum, c) => sum + ampOf(c.productId), 0) + waitingMins;
+            const isDone = (c: ServiceCaseRow) =>
+                c.submissionStatus === "SUBMITTED" && c.submissionType === "COMPLETED";
+            const usedMins = mine.filter(isDone).reduce((sum, c) => sum + ampOf(c.productId), 0);
+
+            // day-wise breakup (newest first)
+            const days = new Map<
+                string,
+                {
+                    day: string;
+                    allocated: number;
+                    submitted: number;
+                    allocMins: number;
+                    usedMins: number;
+                }
+            >();
+            mine.forEach((c) => {
+                const day = caseDay(c, fromDate, toDate);
+                const d = days.get(day) || {
+                    day,
+                    allocated: 0,
+                    submitted: 0,
+                    allocMins: 0,
+                    usedMins: 0,
+                };
+                d.allocated += 1;
+                if (c.submissionStatus === "SUBMITTED") d.submitted += 1;
+                d.allocMins += ampOf(c.productId);
+                if (isDone(c)) d.usedMins += ampOf(c.productId);
+                days.set(day, d);
+            });
+
+            return {
+                name,
+                allocated: mine.length + waiting,
+                withNo: mine.length,
+                waiting,
+                submitted: submitted.length,
+                pending: mine.length - submitted.length,
+                completed: count("COMPLETED"),
+                doneByTeam: count("DONE_BY_TEAM"),
+                doneByClient: count("DONE_BY_CLIENT"),
+                outOfScope: count("OUT_OF_SCOPE"),
+                query: count("QUERY"),
+                allocMins,
+                usedMins,
+                efficiency: effOf(usedMins, allocMins),
+                days: Array.from(days.values())
+                    .sort((a, b) => b.day.localeCompare(a.day))
+                    .map((d) => ({ ...d, efficiency: effOf(d.usedMins, d.allocMins) })),
+            };
+        });
+    }, [searchQuery, employeeId, employees, cardCases, cardCounts, ampOf, fromDate, toDate]);
+
     // Label under the big number: "This month" when the range is the
     // current month (default), otherwise the plain date range.
     const totalLabel = isToday
@@ -2661,6 +2768,110 @@ export default function ProductionReport() {
 
                 {error && <p style={styles.errorText}>{error}</p>}
 
+                {/* ============ NEW: Employee summary (search a name / pick an employee) ============ */}
+                {!cardsLoading &&
+                    empSummaries.map((e) => {
+                        const effColor =
+                            e.efficiency == null
+                                ? BRAND.grey
+                                : e.efficiency >= 80
+                                  ? BRAND.green
+                                  : e.efficiency >= 50
+                                    ? BRAND.amber
+                                    : BRAND.red;
+                        const tiles: {
+                            label: string;
+                            value: string | number;
+                            sub?: string;
+                            color?: string;
+                        }[] = [
+                            {
+                                label: "Cases Allocated",
+                                value: e.allocated,
+                                sub:
+                                    e.waiting > 0
+                                        ? `${e.withNo} with case no. · ${e.waiting} waiting`
+                                        : undefined,
+                            },
+                            { label: "Submitted", value: e.submitted },
+                            { label: "Pending", value: e.pending + e.waiting },
+                            {
+                                label: "Allocated Time",
+                                value: e.allocMins > 0 ? formatMinutes(e.allocMins) : "0m",
+                                sub: "cases × service AMP",
+                            },
+                            {
+                                label: "Time Utilised",
+                                value: e.usedMins > 0 ? formatMinutes(e.usedMins) : "0m",
+                                sub: "Completed cases × AMP",
+                            },
+                            {
+                                label: "Efficiency",
+                                value: e.efficiency == null ? "—" : `${e.efficiency}%`,
+                                sub: "Time Utilised ÷ Allocated Time",
+                                color: effColor,
+                            },
+                        ];
+                        const chips = [
+                            ["Completed", e.completed],
+                            ["Done by Team", e.doneByTeam],
+                            ["Done by Client", e.doneByClient],
+                            ["Out of Scope", e.outOfScope],
+                            ["Query", e.query],
+                        ].filter(([, n]) => (n as number) > 0);
+                        return (
+                            <div key={e.name} style={styles.empSumCard}>
+                                <div style={styles.empSumHeader}>
+                                    <div style={styles.empSumHeadLeft}>
+                                        <span style={styles.cardsTitle}>
+                                            <i className="ti ti-user" style={{ marginRight: 6 }} />
+                                            {e.name}
+                                        </span>
+                                        {chips.map(([label, n]) => (
+                                            <span key={label as string} style={styles.empSumChip}>
+                                                {label}: <b>{n}</b>
+                                            </span>
+                                        ))}
+                                    </div>
+                                    <span style={styles.cardsHint}>
+                                        {totalLabel} · employee summary
+                                    </span>
+                                </div>
+                                <div style={styles.empSumGrid}>
+                                    {tiles.map((t, ti) => (
+                                        <div
+                                            key={t.label}
+                                            style={{
+                                                ...styles.empSumTile,
+                                                borderLeft: `3px solid ${
+                                                    t.color ||
+                                                    [
+                                                        BRAND.blue,
+                                                        BRAND.green,
+                                                        BRAND.amber,
+                                                        BRAND.cyan,
+                                                        BRAND.blue,
+                                                    ][ti % 5]
+                                                }`,
+                                            }}
+                                            title={t.sub}
+                                        >
+                                            <div style={styles.empSumLabel}>{t.label}</div>
+                                            <div
+                                                style={{
+                                                    ...styles.empSumValue,
+                                                    color: t.color || BRAND.blue,
+                                                }}
+                                            >
+                                                {t.value}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        );
+                    })}
+
                 {/* ============ NEW: Employee-wise time (cases x service AMP) ============ */}
                 {effectiveView !== "employee" && (
                     <div style={styles.empTimeCard}>
@@ -3121,16 +3332,104 @@ const styles: Record<string, CSSProperties> = {
     empTimeCard: {
         background: "#fff",
         borderRadius: radius.lg,
-        padding: "10px 16px",
+        padding: "7px 16px 8px",
+        boxShadow: "0 6px 20px rgba(0,0,0,.04)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 5,
+    },
+    empTimeGrid: { display: "flex", flexWrap: "wrap", gap: 8 },
+    empSumCard: {
+        background: "#fff",
+        borderRadius: radius.lg,
+        padding: "10px 14px 16px",
         boxShadow: "0 6px 20px rgba(0,0,0,.04)",
         display: "flex",
         flexDirection: "column",
         gap: 8,
     },
-    empTimeGrid: { display: "flex", flexWrap: "wrap", gap: 8 },
+    empSumHeader: {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 10,
+        flexWrap: "wrap",
+    },
+    empSumHeadLeft: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" },
+    empSumGrid: {
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+        gap: 8,
+    },
+    empSumTile: {
+        padding: "5px 12px 6px",
+        borderRadius: radius.sm,
+        background: "linear-gradient(180deg, #ffffff 0%, #F5F8FD 100%)",
+        border: "1px solid #e8edf5",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-start",
+        gap: 0,
+        textAlign: "left",
+        minWidth: 0,
+    },
+    empSumLabel: {
+        fontSize: fontSize.xxs,
+        fontWeight: fontWeight.medium,
+        color: "#767F92",
+        lineHeight: 1.3,
+    },
+    empSumValue: {
+        fontSize: fontSize.xl,
+        fontWeight: 800,
+        lineHeight: 1.2,
+        fontVariantNumeric: "tabular-nums",
+    },
+    empSumSub: {
+        fontSize: fontSize.xxs,
+        color: "#9CA3AF",
+        lineHeight: 1.3,
+        maxWidth: "100%",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+    },
+    empSumChips: { display: "flex", flexWrap: "wrap", gap: 6 },
+    empSumChip: {
+        fontSize: fontSize.xs,
+        color: "#4B5675",
+        background: "rgba(var(--brand-blue-rgb),0.07)",
+        border: "1px solid rgba(var(--brand-blue-rgb),0.12)",
+        borderRadius: 999,
+        padding: "1px 10px",
+    },
+    empSumTable: {
+        width: "100%",
+        borderCollapse: "collapse",
+        tableLayout: "fixed",
+        fontSize: fontSize.sm,
+    },
+    empSumTh: {
+        textAlign: "left",
+        padding: "4px 12px",
+        fontSize: fontSize.xs,
+        fontWeight: fontWeight.medium,
+        color: "#767F92",
+        background: "#F4F7FC",
+        borderBottom: "1px solid #E6ECF5",
+        whiteSpace: "nowrap",
+    },
+    empSumTd: {
+        textAlign: "left",
+        padding: "3px 12px",
+        borderBottom: "1px solid #F1F4F9",
+        whiteSpace: "nowrap",
+        color: "#374151",
+        fontVariantNumeric: "tabular-nums",
+    },
     empTimeItem: {
         minWidth: 120,
-        padding: "6px 12px",
+        padding: "3px 12px 4px",
         border: "1px solid #ececf5",
         borderRadius: radius.md,
         background: "#FAFBFF",
