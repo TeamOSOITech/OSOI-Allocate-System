@@ -7964,9 +7964,14 @@ function MissedSubmissionPopup({
     const [openEmp, setOpenEmp] = useState<string | null>(null);
 
     // ---- the floating pill can be dragged out of the way ------------------
-    // (it used to sit on top of buttons like "Add case number"). The spot the
-    // user drops it on is remembered in this browser.
-    const PILL_POS_KEY = "missedPillPos";
+    // (it used to sit on top of buttons like "Add case number").
+    //  - it always keeps PILL_MARGIN px of space from all four screen edges
+    //  - wherever it is let go, it glides to the RIGHT edge at that same
+    //    height ("docks" in the right corner) and stays there
+    //  - the new spot is NOT remembered: every page refresh puts it back in its
+    //    default place (bottom-right, above the Team Queries pill)
+    const PILL_MARGIN = 18; // gap from every screen edge (same as the Team Queries pill)
+    const PILL_BOTTOM_DOCK = 66; // docked pill stays above the Team Queries pill (bottom: 18)
     const pillRef = useRef<HTMLButtonElement | null>(null);
     const dragRef = useRef<{
         sx: number;
@@ -7975,26 +7980,61 @@ function MissedSubmissionPopup({
         oy: number;
         moved: boolean;
     } | null>(null);
+    const lastDragRef = useRef<{ x: number; y: number } | null>(null);
     const justDraggedRef = useRef(false);
-    const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(() => {
-        try {
-            const raw = localStorage.getItem(PILL_POS_KEY);
-            if (!raw) return null;
-            const v = JSON.parse(raw);
-            return Number.isFinite(v?.x) && Number.isFinite(v?.y) ? { x: v.x, y: v.y } : null;
-        } catch {
-            return null;
-        }
-    });
+    // dragPos: where it is WHILE being dragged / gliding to the right edge
+    const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+    const [snapping, setSnapping] = useState(false);
+    // pillY: the height it is docked at on the right edge (null = default spot).
+    // Plain state only - starts as null on every load, so a refresh resets it.
+    const [pillY, setPillY] = useState<number | null>(null);
 
-    const clampPill = (x: number, y: number) => {
-        const w = pillRef.current?.offsetWidth ?? 180;
-        const h = pillRef.current?.offsetHeight ?? 40;
+    // The pill may only live inside the page's own content pane (<main>): not
+    // over the sidebar on the left, and not up in the header strip (the
+    // coloured line + search bar) on top. Read from the DOM so it stays right
+    // when the sidebar opens/closes (mobile drawer) or the window is resized.
+    // (clientWidth/Height exclude scrollbars, which is what fixed uses.)
+    const area = () => {
+        const vw = document.documentElement.clientWidth || window.innerWidth;
+        const vh = document.documentElement.clientHeight || window.innerHeight;
+        const m = document.querySelector("main");
+        if (!m) return { left: 0, top: 0, right: vw, bottom: vh, vw, vh };
+        const r = m.getBoundingClientRect();
         return {
-            x: Math.min(Math.max(0, x), Math.max(0, window.innerWidth - w)),
-            y: Math.min(Math.max(0, y), Math.max(0, window.innerHeight - h)),
+            left: Math.max(0, r.left),
+            top: Math.max(0, r.top),
+            // right edge of the content, before <main>'s own scrollbar
+            right: Math.min(vw, r.left + m.clientLeft + m.clientWidth),
+            bottom: Math.min(vh, r.bottom),
+            vw,
+            vh,
         };
     };
+    const pillSize = () => ({
+        w: pillRef.current?.offsetWidth ?? 200,
+        h: pillRef.current?.offsetHeight ?? 40,
+    });
+    const clamp = (v: number, lo: number, hi: number) =>
+        Math.min(Math.max(v, lo), Math.max(lo, hi));
+
+    // while dragging: anywhere inside the content pane, never closer than the
+    // margin to any of its edges
+    const clampFree = (x: number, y: number) => {
+        const a = area();
+        const sz = pillSize();
+        return {
+            x: clamp(x, a.left + PILL_MARGIN, a.right - sz.w - PILL_MARGIN),
+            y: clamp(y, a.top + PILL_MARGIN, a.bottom - sz.h - PILL_MARGIN),
+        };
+    };
+    // docked on the right: same margin, and clear of the Team Queries pill
+    const clampDockY = (y: number) => {
+        const a = area();
+        const sz = pillSize();
+        return clamp(y, a.top + PILL_MARGIN, a.bottom - sz.h - PILL_BOTTOM_DOCK);
+    };
+    // CSS "right" that puts the pill PILL_MARGIN inside the content pane's right edge
+    const [dockRight, setDockRight] = useState(PILL_MARGIN);
 
     const onPillDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
         const r = e.currentTarget.getBoundingClientRect();
@@ -8008,7 +8048,10 @@ function MissedSubmissionPopup({
         const dy = e.clientY - d.sy;
         if (!d.moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return; // still a click
         d.moved = true;
-        setPillPos(clampPill(d.ox + dx, d.oy + dy));
+        const pos = clampFree(d.ox + dx, d.oy + dy);
+        lastDragRef.current = pos;
+        setSnapping(false);
+        setDragPos(pos);
     };
     const onPillUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
         const d = dragRef.current;
@@ -8018,22 +8061,56 @@ function MissedSubmissionPopup({
         } catch {
             /* already released */
         }
-        if (d?.moved) {
-            justDraggedRef.current = true; // swallow the click that follows a drag
-            setTimeout(() => (justDraggedRef.current = false), 0);
-            try {
-                if (pillPos) localStorage.setItem(PILL_POS_KEY, JSON.stringify(pillPos));
-            } catch {
-                /* storage blocked - position just is not remembered */
-            }
-        }
+        if (!d?.moved) return; // a plain click - leave the position alone
+
+        justDraggedRef.current = true; // swallow the click that follows a drag
+        setTimeout(() => (justDraggedRef.current = false), 0);
+
+        // glide to the right edge, keeping the height it was dropped at
+        const last = lastDragRef.current || { x: d.ox, y: d.oy };
+        const a = area();
+        const sz = pillSize();
+        const y = clampDockY(last.y);
+        setSnapping(true);
+        setDragPos({ x: a.right - sz.w - PILL_MARGIN, y });
+        setTimeout(() => {
+            // hand over to the plain "right: margin" position (looks identical)
+            setPillY(y);
+            setDragPos(null);
+            setSnapping(false);
+        }, 220);
     };
 
-    // keep it on screen if the window gets smaller
+    // earlier versions saved the dragged spot in the browser - clear it once
     useEffect(() => {
-        const onResize = () => setPillPos((p) => (p ? clampPill(p.x, p.y) : p));
-        window.addEventListener("resize", onResize);
-        return () => window.removeEventListener("resize", onResize);
+        try {
+            localStorage.removeItem("missedPillPos");
+            localStorage.removeItem("missedPillY");
+        } catch {
+            /* storage blocked - nothing to clear */
+        }
+    }, []);
+
+    // keep it inside the content pane (with its margin) when the window or the
+    // layout changes (resize, sidebar drawer, scrollbar appearing)
+    useEffect(() => {
+        const fix = () => {
+            const a = area();
+            setDockRight(a.vw - a.right + PILL_MARGIN);
+            setPillY((y) => (y === null ? y : clampDockY(y)));
+        };
+        fix();
+        window.addEventListener("resize", fix);
+        const m = document.querySelector("main");
+        let ro: ResizeObserver | null = null;
+        if (m && typeof ResizeObserver !== "undefined") {
+            ro = new ResizeObserver(fix);
+            ro.observe(m);
+        }
+        return () => {
+            window.removeEventListener("resize", fix);
+            ro?.disconnect();
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -8095,9 +8172,12 @@ function MissedSubmissionPopup({
                     }}
                     style={{
                         position: "fixed",
-                        ...(pillPos
-                            ? { left: pillPos.x, top: pillPos.y }
-                            : { right: 18, bottom: 66 }),
+                        ...(dragPos
+                            ? { left: dragPos.x, top: dragPos.y }
+                            : pillY !== null
+                              ? { right: dockRight, top: pillY }
+                              : { right: dockRight, bottom: PILL_BOTTOM_DOCK }),
+                        transition: snapping ? "left .2s ease, top .2s ease" : "none",
                         touchAction: "none",
                         userSelect: "none",
                         zIndex: 400,
