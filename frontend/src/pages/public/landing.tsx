@@ -24,6 +24,12 @@ const BLOCKED_EMAIL_DOMAINS = [
     "proton.me",
     "msn.com",
 ];
+// "How many employees?" choices on the Book a Demo form (same list is
+// validated on the backend in leads.routes.js).
+const DEMO_EMPLOYEE_OPTIONS = ["1-10", "11-50", "51-200", "201-500", "501-1000", "1000+"];
+
+const DEMO_THANK_YOU = "Thank you! Our team will reach you soon.";
+
 const isOrgEmail = (email: string) => {
     const v = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return false;
@@ -1087,6 +1093,7 @@ const Landing = () => {
     const [demoContact, setDemoContact] = useState("");
     const [demoEmail, setDemoEmail] = useState("");
     const [demoOrgName, setDemoOrgName] = useState("");
+    const [demoEmployees, setDemoEmployees] = useState("");
     const [demoLoading, setDemoLoading] = useState(false);
     const [demoError, setDemoError] = useState("");
     const [demoSuccess, setDemoSuccess] = useState("");
@@ -1146,6 +1153,7 @@ const Landing = () => {
         setDemoContact("");
         setDemoEmail("");
         setDemoOrgName("");
+        setDemoEmployees("");
         setDemoError("");
         setDemoSuccess("");
     };
@@ -1158,6 +1166,10 @@ const Landing = () => {
         }
         if (!demoEmail || !/\S+@\S+\.\S+/.test(demoEmail)) {
             setDemoError("Enter a valid email address.");
+            return;
+        }
+        if (!demoEmployees) {
+            setDemoError("Please select the number of employees.");
             return;
         }
         if (!isOrgEmail(demoEmail)) {
@@ -1186,6 +1198,7 @@ const Landing = () => {
                     contact: demoContact.trim(),
                     email: demoEmail.trim(),
                     organizationName: demoOrgName.trim(),
+                    employees: demoEmployees,
                     source: "landing_page_bottom_cta",
                 }),
             });
@@ -1193,9 +1206,7 @@ const Landing = () => {
             if (!res.ok || !data.success) {
                 throw new Error(data.message || "Something went wrong. Please try again.");
             }
-            setDemoSuccess(
-                data.message || "Thanks! Our team will reach out to schedule your walkthrough."
-            );
+            setDemoSuccess(DEMO_THANK_YOU);
         } catch (err: any) {
             setDemoError(err.message || "Something went wrong. Please try again.");
         } finally {
@@ -2267,6 +2278,19 @@ const Landing = () => {
                     z-index: 0;
                 }
                 .lp-demo-modal > * { position: relative; z-index: 1; }
+                /* The rule above would make the close button part of the normal flow
+                   (top-left); pin it back to the top-right corner, a bit bigger. */
+                .lp-demo-modal > .lp-checkout-close {
+                    position: absolute;
+                    top: 14px;
+                    right: 14px;
+                    left: auto;
+                    width: 50px;
+                    height: 50px;
+                    border-radius: 12px;
+                    z-index: 5;
+                }
+                .lp-demo-modal > .lp-checkout-close i { font-size: 22px; }
                 .lp-demo-icon {
                     width: 72px;
                     height: 72px;
@@ -2321,6 +2345,17 @@ const Landing = () => {
                     transition: transform 0.15s ease;
                 }
                 .lp-demo-chip i { font-size: 16px; }
+                .lp-demo-field select.lp-login-input {
+                    padding-left: 54px;
+                    padding-top: 15px;
+                    padding-bottom: 15px;
+                    min-height: 52px;
+                    font-size: 15px;
+                    margin-bottom: 0;
+                    border-color: #DCE3EF;
+                    border-radius: 11px;
+                    cursor: pointer;
+                }
                 .lp-demo-field input.lp-login-input {
                     padding-left: 54px;
                     padding-top: 15px;
@@ -3922,6 +3957,35 @@ const Landing = () => {
                                             style={{ background: "#FFF1E0", color: "#F59E0B" }}
                                         >
                                             <i className="ti ti-building" />
+                                        </span>
+                                    </div>
+                                    <div className="lp-demo-field" style={{ gridColumn: "1 / -1" }}>
+                                        <select
+                                            value={demoEmployees}
+                                            onChange={(e) => setDemoEmployees(e.target.value)}
+                                            className="lp-login-input"
+                                            disabled={demoLoading}
+                                            aria-label="Number of employees"
+                                            style={{ color: demoEmployees ? undefined : "#8a97ab" }}
+                                        >
+                                            <option value="" disabled>
+                                                Number of employees
+                                            </option>
+                                            {DEMO_EMPLOYEE_OPTIONS.map((o) => (
+                                                <option
+                                                    key={o}
+                                                    value={o}
+                                                    style={{ color: "#16233a" }}
+                                                >
+                                                    {o} employees
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <span
+                                            className="lp-demo-chip"
+                                            style={{ background: "#FDE8F1", color: "#DB2777" }}
+                                        >
+                                            <i className="ti ti-users" />
                                         </span>
                                     </div>
                                 </div>

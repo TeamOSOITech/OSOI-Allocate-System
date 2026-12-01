@@ -23,7 +23,8 @@ import { getCurrentUser } from "../utils/auth";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 
-type SectionKey = "appearance" | "security" | "logo" | "work" | "plan" | "mode" | "tenant";
+type SectionKey =
+    "appearance" | "security" | "logo" | "work" | "plan" | "mode" | "tenant" | "leads";
 
 // Roles the platform owner can give a tenant's login (same codes as the backend).
 const TENANT_ROLE_OPTIONS: { value: string; label: string }[] = [
@@ -147,6 +148,11 @@ export default function SettingsModal({
     const [tenantBusy, setTenantBusy] = useState(false);
     const [tenantError, setTenantError] = useState("");
     const [tenantOk, setTenantOk] = useState("");
+
+    // ---- Leads (Book-a-Demo requests) — Excel download, leads-viewer only ----
+    const [canViewLeads, setCanViewLeads] = useState(false);
+    const [leadsDownloading, setLeadsDownloading] = useState(false);
+    const [leadsError, setLeadsError] = useState("");
     const [narrow, setNarrow] = useState(
         typeof window !== "undefined" ? window.innerWidth < 640 : false
     );
@@ -228,8 +234,6 @@ export default function SettingsModal({
         };
     }, [open, onClose]);
 
-    if (!open) return null;
-
     const toggleCaseNumber = async () => {
         if (saving) return;
         setSaving(true);
@@ -282,11 +286,55 @@ export default function SettingsModal({
         }
     };
 
+    // The server decides (by the login email's domain); this only shows/hides the tab.
+    useEffect(() => {
+        if (!open) return;
+        let alive = true;
+        (async () => {
+            try {
+                const res = await authFetch(`${API_BASE}/api/leads/access`);
+                const json = await res.json();
+                if (alive) setCanViewLeads(!!(res.ok && json?.data?.canViewLeads));
+            } catch {
+                if (alive) setCanViewLeads(false);
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [open]);
+
+    const downloadLeads = async () => {
+        if (leadsDownloading) return;
+        setLeadsDownloading(true);
+        setLeadsError("");
+        try {
+            const res = await authFetch(`${API_BASE}/api/leads/export`, { cache: "no-store" });
+            if (!res.ok) throw new Error("Could not download the leads. Please try again.");
+            const blob = await res.blob();
+            const href = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = href;
+            a.download = `leads_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(href);
+        } catch (e: any) {
+            setLeadsError(e?.message || "Could not download the leads. Please try again.");
+        } finally {
+            setLeadsDownloading(false);
+        }
+    };
+
     const handleLogoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (file) onLogoChange?.(file);
         if (logoFileInputRef.current) logoFileInputRef.current.value = "";
     };
+
+    // keep this AFTER every hook above (hooks must run on every render)
+    if (!open) return null;
 
     const nav: { key: SectionKey; label: string; icon: string }[] = [
         { key: "appearance", label: "Appearance", icon: "ti-palette" },
@@ -301,6 +349,9 @@ export default function SettingsModal({
             : []),
         ...(canCreateTenant
             ? [{ key: "tenant" as SectionKey, label: "Create tenant", icon: "ti-building-plus" }]
+            : []),
+        ...(canViewLeads
+            ? [{ key: "leads" as SectionKey, label: "Leads", icon: "ti-address-book" }]
             : []),
     ];
 
@@ -1017,6 +1068,54 @@ export default function SettingsModal({
                                             </div>
                                         ))}
                                     </div>
+                                )}
+                            </>
+                        )}
+
+                        {section === "leads" && canViewLeads && (
+                            <>
+                                <h4 style={s.h2}>Leads</h4>
+                                <p style={s.sub}>
+                                    Everyone who submitted <b>Book a Demo</b> on the landing page.
+                                    Download all of them as an Excel file — newest first, with name,
+                                    organisation, employees, email, contact and the date.
+                                </p>
+                                <div style={s.card}>
+                                    <div style={{ minWidth: 0 }}>
+                                        <div style={{ fontWeight: 600, fontSize: 14 }}>
+                                            All leads (.xlsx)
+                                        </div>
+                                        <div
+                                            style={{ fontSize: 13, color: "#6b7a90", marginTop: 4 }}
+                                        >
+                                            Includes every lead saved so far.
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={downloadLeads}
+                                        disabled={leadsDownloading}
+                                        style={{
+                                            padding: "10px 16px",
+                                            borderRadius: 10,
+                                            border: "none",
+                                            background: BRAND.blue,
+                                            color: "#fff",
+                                            fontWeight: 600,
+                                            fontSize: 14,
+                                            whiteSpace: "nowrap",
+                                            cursor: leadsDownloading ? "default" : "pointer",
+                                            opacity: leadsDownloading ? 0.7 : 1,
+                                        }}
+                                    >
+                                        <i className="ti ti-download" />{" "}
+                                        {leadsDownloading ? "Preparing…" : "Download Excel"}
+                                    </button>
+                                </div>
+                                {leadsError && (
+                                    <p style={{ color: "#DC2626", fontSize: 13, marginTop: 12 }}>
+                                        {leadsError}
+                                    </p>
                                 )}
                             </>
                         )}
