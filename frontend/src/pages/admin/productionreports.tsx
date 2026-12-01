@@ -2821,19 +2821,42 @@ export default function ProductionReport() {
                         ].filter(([, n]) => (n as number) > 0);
                         return (
                             <div key={e.name} style={styles.empSumCard}>
-                                <div style={styles.cardsHeader}>
-                                    <span style={styles.cardsTitle}>
-                                        <i className="ti ti-user" style={{ marginRight: 6 }} />
-                                        {e.name}
-                                    </span>
+                                <div style={styles.empSumHeader}>
+                                    <div style={styles.empSumHeadLeft}>
+                                        <span style={styles.cardsTitle}>
+                                            <i className="ti ti-user" style={{ marginRight: 6 }} />
+                                            {e.name}
+                                        </span>
+                                        {chips.map(([label, n]) => (
+                                            <span key={label as string} style={styles.empSumChip}>
+                                                {label}: <b>{n}</b>
+                                            </span>
+                                        ))}
+                                    </div>
                                     <span style={styles.cardsHint}>
                                         {totalLabel} · employee summary
                                     </span>
                                 </div>
                                 <div style={styles.empSumGrid}>
-                                    {tiles.map((t) => (
-                                        <div key={t.label} style={styles.empSumTile}>
-                                            <div style={styles.cardsHint}>{t.label}</div>
+                                    {tiles.map((t, ti) => (
+                                        <div
+                                            key={t.label}
+                                            style={{
+                                                ...styles.empSumTile,
+                                                borderLeft: `3px solid ${
+                                                    t.color ||
+                                                    [
+                                                        BRAND.blue,
+                                                        BRAND.green,
+                                                        BRAND.amber,
+                                                        BRAND.cyan,
+                                                        BRAND.blue,
+                                                    ][ti % 5]
+                                                }`,
+                                            }}
+                                            title={t.sub}
+                                        >
+                                            <div style={styles.empSumLabel}>{t.label}</div>
                                             <div
                                                 style={{
                                                     ...styles.empSumValue,
@@ -2842,75 +2865,9 @@ export default function ProductionReport() {
                                             >
                                                 {t.value}
                                             </div>
-                                            {t.sub && <div style={styles.cardsHint}>{t.sub}</div>}
                                         </div>
                                     ))}
                                 </div>
-                                {chips.length > 0 && (
-                                    <div style={styles.empSumChips}>
-                                        {chips.map(([label, n]) => (
-                                            <span key={label as string} style={styles.empSumChip}>
-                                                {label}: <b>{n}</b>
-                                            </span>
-                                        ))}
-                                    </div>
-                                )}
-                                {e.days.length > 0 && (
-                                    <div style={{ overflowX: "auto" }}>
-                                        <table style={styles.empSumTable}>
-                                            <thead>
-                                                <tr>
-                                                    {[
-                                                        "Date",
-                                                        "Allocated",
-                                                        "Submitted",
-                                                        "Pending",
-                                                        "Allocated Time",
-                                                        "Time Utilised",
-                                                        "Efficiency",
-                                                    ].map((h) => (
-                                                        <th key={h} style={styles.empSumTh}>
-                                                            {h}
-                                                        </th>
-                                                    ))}
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {e.days.map((d) => (
-                                                    <tr key={d.day}>
-                                                        <td style={styles.empSumTd}>
-                                                            {prettyDate(d.day)}
-                                                        </td>
-                                                        <td style={styles.empSumTd}>
-                                                            {d.allocated}
-                                                        </td>
-                                                        <td style={styles.empSumTd}>
-                                                            {d.submitted}
-                                                        </td>
-                                                        <td style={styles.empSumTd}>
-                                                            {d.allocated - d.submitted}
-                                                        </td>
-                                                        <td style={styles.empSumTd}>
-                                                            {d.allocMins > 0
-                                                                ? formatMinutes(d.allocMins)
-                                                                : "0m"}
-                                                        </td>
-                                                        <td style={styles.empSumTd}>
-                                                            {d.usedMins > 0
-                                                                ? formatMinutes(d.usedMins)
-                                                                : "0m"}
-                                                        </td>
-                                                        <td style={styles.empSumTd}>
-                                                            {d.efficiency == null
-                                                                ? "—"
-                                                                : `${d.efficiency}%`}
-                                                        </td>
-                                                    </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                )}
                             </div>
                         );
                     })}
@@ -3375,57 +3332,104 @@ const styles: Record<string, CSSProperties> = {
     empTimeCard: {
         background: "#fff",
         borderRadius: radius.lg,
-        padding: "10px 16px",
+        padding: "7px 16px 8px",
         boxShadow: "0 6px 20px rgba(0,0,0,.04)",
         display: "flex",
         flexDirection: "column",
-        gap: 8,
+        gap: 5,
     },
     empTimeGrid: { display: "flex", flexWrap: "wrap", gap: 8 },
     empSumCard: {
         background: "#fff",
         borderRadius: radius.lg,
-        padding: "14px 16px",
+        padding: "10px 14px 16px",
         boxShadow: "0 6px 20px rgba(0,0,0,.04)",
         display: "flex",
         flexDirection: "column",
-        gap: 12,
+        gap: 8,
     },
+    empSumHeader: {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 10,
+        flexWrap: "wrap",
+    },
+    empSumHeadLeft: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" },
     empSumGrid: {
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-        gap: 10,
+        gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+        gap: 8,
     },
     empSumTile: {
-        padding: "10px 12px",
-        borderRadius: radius.md,
-        background: "#F7F8FC",
+        padding: "5px 12px 6px",
+        borderRadius: radius.sm,
+        background: "linear-gradient(180deg, #ffffff 0%, #F5F8FD 100%)",
+        border: "1px solid #e8edf5",
         display: "flex",
         flexDirection: "column",
-        gap: 2,
-    },
-    empSumValue: { fontSize: 22, fontWeight: 800, lineHeight: 1.2 },
-    empSumChips: { display: "flex", flexWrap: "wrap", gap: 8 },
-    empSumChip: {
-        fontSize: 12,
-        color: "#5B6479",
-        background: "#F1F3FA",
-        borderRadius: 999,
-        padding: "3px 10px",
-    },
-    empSumTable: { width: "100%", borderCollapse: "collapse", fontSize: 13 },
-    empSumTh: {
+        alignItems: "flex-start",
+        gap: 0,
         textAlign: "left",
-        padding: "8px 10px",
-        fontSize: 12,
-        color: "#8A92A6",
-        borderBottom: "1px solid #EEF0F6",
+        minWidth: 0,
+    },
+    empSumLabel: {
+        fontSize: fontSize.xxs,
+        fontWeight: fontWeight.medium,
+        color: "#767F92",
+        lineHeight: 1.3,
+    },
+    empSumValue: {
+        fontSize: fontSize.xl,
+        fontWeight: 800,
+        lineHeight: 1.2,
+        fontVariantNumeric: "tabular-nums",
+    },
+    empSumSub: {
+        fontSize: fontSize.xxs,
+        color: "#9CA3AF",
+        lineHeight: 1.3,
+        maxWidth: "100%",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
         whiteSpace: "nowrap",
     },
-    empSumTd: { padding: "8px 10px", borderBottom: "1px solid #F3F4F9", whiteSpace: "nowrap" },
+    empSumChips: { display: "flex", flexWrap: "wrap", gap: 6 },
+    empSumChip: {
+        fontSize: fontSize.xs,
+        color: "#4B5675",
+        background: "rgba(var(--brand-blue-rgb),0.07)",
+        border: "1px solid rgba(var(--brand-blue-rgb),0.12)",
+        borderRadius: 999,
+        padding: "1px 10px",
+    },
+    empSumTable: {
+        width: "100%",
+        borderCollapse: "collapse",
+        tableLayout: "fixed",
+        fontSize: fontSize.sm,
+    },
+    empSumTh: {
+        textAlign: "left",
+        padding: "4px 12px",
+        fontSize: fontSize.xs,
+        fontWeight: fontWeight.medium,
+        color: "#767F92",
+        background: "#F4F7FC",
+        borderBottom: "1px solid #E6ECF5",
+        whiteSpace: "nowrap",
+    },
+    empSumTd: {
+        textAlign: "left",
+        padding: "3px 12px",
+        borderBottom: "1px solid #F1F4F9",
+        whiteSpace: "nowrap",
+        color: "#374151",
+        fontVariantNumeric: "tabular-nums",
+    },
     empTimeItem: {
         minWidth: 120,
-        padding: "6px 12px",
+        padding: "3px 12px 4px",
         border: "1px solid #ececf5",
         borderRadius: radius.md,
         background: "#FAFBFF",
