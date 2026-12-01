@@ -2,19 +2,39 @@
 //
 // PUBLIC lead-capture endpoint for the landing page's "Book a Demo" form.
 //   POST /api/leads/demo-request
-//   body: { name, contact, email, organizationName, source? }
+//   body: { name, contact, email, organizationName, employees, source? }
+//   (DB: demo_requests needs a text column `employees` —
+//    ALTER TABLE demo_requests ADD COLUMN employees text;)
 //
 // There is no session yet (the visitor has no account), so this route is
 // unauthenticated and CSRF-exempt (see server.js). Because it is public it is
 // defended in layers: strict input validation, a tight per-IP rate limit, and
 // silent de-duplication per email so it cannot be used to flood the table.
+//
+// VIEWING the leads (Settings -> Leads) is NOT per-organization: the leads
+// belong to the platform, not to a tenant. Only logged-in users whose login
+// email is on LEADS_VIEWER_EMAIL_DOMAIN (default "legal.com") AND who are
+// Global Admin (SUPER_ADMIN) can read them:
+//   GET /api/leads/access -> { canViewLeads }
+//   GET /api/leads/export -> Excel (.xlsx) of all leads (403 for everyone else)
 
 const router = require("express").Router();
 const rateLimit = require("express-rate-limit");
 const supabase = require("../../config/supabaseClient");
+const { authenticate } = require("../../middlewares/auth");
+const ExcelJS = require("exceljs");
 
-const SUCCESS_MESSAGE =
-  "Thanks! Our team will reach out to schedule your walkthrough.";
+const SUCCESS_MESSAGE = "Thank you! Our team will reach you soon.";
+
+// Choices on the landing page's "Number of employees" dropdown.
+const EMPLOYEE_OPTIONS = [
+  "1-10",
+  "11-50",
+  "51-200",
+  "201-500",
+  "501-1000",
+  "1000+",
+];
 
 // 5 submissions per IP per hour is plenty for a real visitor.
 const demoLimiter = rateLimit({
@@ -107,6 +127,14 @@ router.post("/demo-request", demoLimiter, async (req, res) => {
       });
     }
 
+    const employees = clean(body.employees, 20);
+    if (!employees || !EMPLOYEE_OPTIONS.includes(employees)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select the number of employees.",
+      });
+    }
+
     // `source` is only an attribution tag — fall back to a safe default.
     const sourceRaw = clean(body.source, 50);
     const source =
@@ -131,6 +159,7 @@ router.post("/demo-request", demoLimiter, async (req, res) => {
       contact,
       email,
       organization_name: organizationName,
+      employees,
       source,
     };
 
@@ -146,6 +175,26 @@ router.post("/demo-request", demoLimiter, async (req, res) => {
         .from("demo_requests")
         .insert({ ...row, status: "new" }));
     }
+
+    // The `employees` column has not been added to demo_requests yet: do not
+    // lose the lead, save it without that field (run the ALTER TABLE in the
+    // setup note to start storing it).
+    if (error && /employees/i.test(error.message || "")) {
+      console.warn(
+        "LEADS: demo_requests has no `employees` column yet — saved without it.",
+      );
+      const { employees: _skip, ...rowNoEmployees } = row;
+      ({ error } = await supabase.from("demo_requests").insert(rowNoEmployees));
+      if (
+        error &&
+        error.code === "23502" &&
+        /status/i.test(error.message || "")
+      ) {
+        ({ error } = await supabase
+          .from("demo_requests")
+          .insert({ ...rowNoEmployees, status: "new" }));
+      }
+    }
     if (error) throw error;
 
     return res.json({ success: true, message: SUCCESS_MESSAGE });
@@ -155,6 +204,149 @@ router.post("/demo-request", demoLimiter, async (req, res) => {
       success: false,
       message: "Something went wrong. Please try again.",
     });
+  }
+});
+
+// ---------------------------------------------------------------
+// VIEW LEADS — only users whose login email is on LEADS_VIEWER_EMAIL_DOMAIN.
+// The email comes from the verified Supabase session (req.user.email, set by
+// authenticate), never from the request, and the domain must match EXACTLY
+// (so "evil-legal.com" or "legal.com.fake.io" do not pass).
+// ---------------------------------------------------------------
+// One domain or several, comma separated: LEADS_VIEWER_EMAIL_DOMAIN=legal.com,other.com
+const LEADS_VIEWER_DOMAINS = (
+  process.env.LEADS_VIEWER_EMAIL_DOMAIN || "osoilegal.com"
+)
+  .split(",")
+  .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+  .filter(Boolean);
+
+function emailDomain(user) {
+  const email = String(user?.email || "")
+    .trim()
+    .toLowerCase();
+  const at = email.lastIndexOf("@");
+  return at > 0 ? email.slice(at + 1) : "";
+}
+
+// Why access is refused (null = allowed). Global Admin (SUPER_ADMIN) AND an
+// email on a leads-viewer domain are both required.
+function leadsDenyReason(user) {
+  if (user?.role !== "SUPER_ADMIN") return "role";
+  if (!LEADS_VIEWER_DOMAINS.includes(emailDomain(user))) return "domain";
+  return null;
+}
+
+function canViewLeads(user) {
+  return leadsDenyReason(user) === null;
+}
+
+const requireLeadsViewer = (req, res, next) => {
+  if (!canViewLeads(req.user)) {
+    return res.status(403).json({ success: false, message: "Access denied" });
+  }
+  next();
+};
+
+// Lets the Settings modal decide whether to show the "Leads" tab.
+router.get("/access", authenticate, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const reason = leadsDenyReason(req.user);
+  if (reason) {
+    console.log(
+      `LEADS access denied (${reason}): role=${req.user?.role} domain=${emailDomain(req.user)}`,
+    );
+  }
+  // On refusal, tell the caller (only about THEMSELVES) which check failed.
+  res.json({
+    success: true,
+    data: reason
+      ? {
+          canViewLeads: false,
+          reason,
+          yourRole: req.user?.role || null,
+          yourEmailDomain: emailDomain(req.user) || null,
+        }
+      : { canViewLeads: true },
+  });
+});
+
+// Excel download of EVERY lead, newest first — same column order as always:
+// #, Name, Organisation, Employees, Email, Contact, Requested on.
+router.get("/export", authenticate, requireLeadsViewer, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+
+    // Read all rows (Supabase returns at most ~1000 per request).
+    const PAGE = 1000;
+    const rows = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from("demo_requests")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .range(from, from + PAGE - 1);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < PAGE) break;
+    }
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Leads", {
+      views: [{ state: "frozen", ySplit: 1 }],
+    });
+    ws.columns = [
+      { header: "#", key: "n", width: 6 },
+      { header: "Name", key: "name", width: 26 },
+      { header: "Organisation", key: "org", width: 30 },
+      { header: "Employees", key: "employees", width: 14 },
+      { header: "Email", key: "email", width: 34 },
+      { header: "Contact", key: "contact", width: 18 },
+      { header: "Requested on", key: "createdAt", width: 22 },
+    ];
+    ws.getRow(1).font = { bold: true };
+    ws.autoFilter = { from: "A1", to: "G1" };
+
+    // Everything is written as text (so phone numbers keep their "+" / leading
+    // zeros, and a value starting with "=" is never treated as a formula).
+    const fmt = (iso) => {
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime())
+        ? ""
+        : d.toLocaleString("en-IN", {
+            timeZone: "Asia/Kolkata",
+            dateStyle: "medium",
+            timeStyle: "short",
+          });
+    };
+    rows.forEach((r, i) => {
+      ws.addRow({
+        n: i + 1,
+        name: String(r.name ?? ""),
+        org: String(r.organization_name ?? ""),
+        employees: String(r.employees ?? ""),
+        email: String(r.email ?? ""),
+        contact: String(r.contact ?? ""),
+        createdAt: fmt(r.created_at),
+      });
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="leads_${stamp}.xlsx"`,
+    );
+    return res.send(Buffer.from(buf));
+  } catch (err) {
+    console.error("LEADS export error:", err);
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not export leads." });
   }
 });
 
