@@ -18,7 +18,7 @@
 const supabase = require("../../config/supabaseClient");
 const { fetchAll } = require("../../utils/fetchAll");
 const { sendPushToUsers } = require("../../utils/webpush");
-const { startOfTodayISO } = require("./caseRollover");
+const { startOfTodayISO, upsertCarryoverLog } = require("./caseRollover");
 const {
   getProductNameMap,
   getClientNameMap,
@@ -76,6 +76,65 @@ const esc = (v) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+
+// Past-Allocation history for work that went back to the pool WITHOUT being
+// accepted (declined, or not accepted in time). The employee sees it on the
+// Profile -> Past Allocation tab as "Not accepted", managers see it in the
+// reports. A logging problem must never undo the return, so this never throws.
+async function logNotAcceptedReturn({ cases = [], counts = [] }) {
+  try {
+    if (cases.length) {
+      const { error } = await upsertCarryoverLog(
+        "case_carryover_log",
+        cases
+          .filter((c) => c.allocated_at && c.employee_id)
+          .map((c) => ({
+            organization_id: String(c.organization_id),
+            case_id: String(c.id),
+            case_number: c.case_number || null,
+            product_id: c.product_id != null ? String(c.product_id) : null,
+            client_id: c.client_id != null ? String(c.client_id) : null,
+            subclient_id:
+              c.subclient_id != null ? String(c.subclient_id) : null,
+            work_date: c.work_date || null,
+            employee_id: String(c.employee_id),
+            allocated_at: c.allocated_at,
+            was_accepted: false,
+            return_reason: c.return_reason,
+          })),
+        "case_id,employee_id,allocated_at",
+      );
+      if (error)
+        console.error("[acceptance] carryover log (cases) failed:", error);
+    }
+    if (counts.length) {
+      const { error } = await upsertCarryoverLog(
+        "case_count_carryover_log",
+        counts
+          .filter((c) => c.allocated_at && c.employee_id && c.quantity > 0)
+          .map((c) => ({
+            organization_id: String(c.organization_id),
+            count_id: String(c.count_id),
+            product_id: c.product_id != null ? String(c.product_id) : null,
+            client_id: c.client_id != null ? String(c.client_id) : null,
+            subclient_id:
+              c.subclient_id != null ? String(c.subclient_id) : null,
+            work_date: c.work_date || null,
+            employee_id: String(c.employee_id),
+            allocated_at: c.allocated_at,
+            returned_quantity: c.quantity,
+            was_accepted: false,
+            return_reason: c.return_reason,
+          })),
+        "count_id,employee_id,allocated_at",
+      );
+      if (error)
+        console.error("[acceptance] carryover log (counts) failed:", error);
+    }
+  } catch (e) {
+    console.error("[acceptance] not-accepted history failed:", e?.message || e);
+  }
+}
 
 // "submission_status is null or not SUBMITTED" (plain .neq would drop NULLs)
 const NOT_SUBMITTED =
@@ -394,6 +453,8 @@ async function respondToAcceptances(req, res) {
     let declined = 0;
     let skipped = 0;
     const logs = [];
+    const historyCases = []; // Past-Allocation rows (not accepted)
+    const historyCounts = [];
     const declinedByAllocator = new Map(); // allocator id -> { n, reason }
 
     const [myNames] = await Promise.all([getEmployeeNameMap([me], orgId)]);
@@ -466,7 +527,7 @@ async function respondToAcceptances(req, res) {
       const { data: rows, error } = await supabase
         .from("service_cases")
         .select(
-          "id, case_number, product_id, work_date, allocated_at, allocated_by",
+          "id, case_number, product_id, client_id, subclient_id, work_date, allocated_at, allocated_by",
         )
         .eq("organization_id", orgId)
         .eq("assigned_employee_id", me)
@@ -528,6 +589,12 @@ async function respondToAcceptances(req, res) {
           allocated_at: row.allocated_at || null,
           reason: d.reason,
         });
+        historyCases.push({
+          ...row,
+          organization_id: orgId,
+          employee_id: me,
+          return_reason: "DECLINED",
+        });
       }
     }
 
@@ -551,7 +618,7 @@ async function respondToAcceptances(req, res) {
 
       const { data: counts } = await supabase
         .from("service_case_counts")
-        .select("id, product_id, work_date")
+        .select("id, product_id, client_id, subclient_id, work_date")
         .eq("organization_id", orgId)
         .in(
           "id",
@@ -624,6 +691,18 @@ async function respondToAcceptances(req, res) {
           allocated_at: row.allocated_at || null,
           reason: d.reason,
         });
+        historyCounts.push({
+          organization_id: orgId,
+          count_id: d.id,
+          product_id: info.product_id,
+          client_id: info.client_id,
+          subclient_id: info.subclient_id,
+          work_date: info.work_date,
+          employee_id: me,
+          allocated_at: row.allocated_at || null,
+          quantity: returned,
+          return_reason: "DECLINED",
+        });
       }
     }
 
@@ -635,6 +714,8 @@ async function respondToAcceptances(req, res) {
       if (logErr)
         console.error("[acceptance] decline log insert failed:", logErr);
     }
+    // the employee's own Past Allocation + reports: "allocated, not accepted"
+    await logNotAcceptedReturn({ cases: historyCases, counts: historyCounts });
 
     // tell whoever allocated it (browser push, never throws)
     for (const [allocatorId, info] of declinedByAllocator) {
@@ -1267,7 +1348,7 @@ async function releaseUnacceptedToPool() {
       .gte("acceptance_reminder_sent_at", oldest)
       .or(NOT_SUBMITTED)
       .select(
-        "id, organization_id, assigned_employee_id, case_number, product_id, work_date, allocated_at, allocated_by",
+        "id, organization_id, assigned_employee_id, case_number, product_id, client_id, subclient_id, work_date, allocated_at, allocated_by",
       );
     if (cErr) {
       if (isMissingColumn(cErr)) return warnMissingColumns();
@@ -1310,6 +1391,17 @@ async function releaseUnacceptedToPool() {
       ]),
     );
 
+    // count details (product / client / date) for the history rows
+    const countInfo = {};
+    const countIdList = [...new Set(counts.map((c) => String(c.count_id)))];
+    if (countIdList.length) {
+      const { data: cts } = await supabase
+        .from("service_case_counts")
+        .select("id, product_id, client_id, subclient_id, work_date")
+        .in("id", countIdList);
+      (cts || []).forEach((c) => (countInfo[String(c.id)] = c));
+    }
+
     const logs = [];
     cases.forEach((c) =>
       logs.push({
@@ -1333,9 +1425,12 @@ async function releaseUnacceptedToPool() {
         organization_id: c.organization_id,
         kind: "COUNT",
         count_id: String(c.count_id),
-        product_id: null,
+        product_id:
+          countInfo[String(c.count_id)]?.product_id != null
+            ? String(countInfo[String(c.count_id)].product_id)
+            : null,
         product_name: null,
-        work_date: null,
+        work_date: countInfo[String(c.count_id)]?.work_date || null,
         quantity: Number(c.quantity) || 0,
         employee_id: c.employee_id,
         employee_name: nameOf[c.employee_id] || null,
@@ -1349,6 +1444,28 @@ async function releaseUnacceptedToPool() {
       .from("allocation_decline_log")
       .insert(logs);
     if (logErr) console.error("[acceptance] auto-return log failed:", logErr);
+
+    // the employee's own Past Allocation + reports: "allocated, not accepted"
+    await logNotAcceptedReturn({
+      cases: cases.map((c) => ({
+        ...c,
+        employee_id: c.assigned_employee_id,
+        return_reason: "NOT_ACCEPTED_AUTO_RETURN",
+      })),
+      counts: counts.map((c) => ({
+        ...c,
+        ...(countInfo[String(c.count_id)]
+          ? {
+              product_id: countInfo[String(c.count_id)].product_id,
+              client_id: countInfo[String(c.count_id)].client_id,
+              subclient_id: countInfo[String(c.count_id)].subclient_id,
+              work_date: countInfo[String(c.count_id)].work_date,
+            }
+          : {}),
+        quantity: Number(c.quantity) || 0,
+        return_reason: "NOT_ACCEPTED_AUTO_RETURN",
+      })),
+    });
 
     // tell the employee and whoever allocated it (browser push, never throws)
     const notify = new Map(); // `${org}|${user}` -> { org, user, n, mine }

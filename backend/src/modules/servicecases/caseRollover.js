@@ -73,6 +73,55 @@ const BATCH = 500;
 // Lazy callers (list/submit/profile) re-run the sweep at most this often.
 const LAZY_THROTTLE_MS = 60 * 1000;
 
+// ---- history-log helpers ----------------------------------------------
+// Needs sql/carryover_acceptance_flags.sql (was_accepted, return_reason on
+// both carryover logs). Until it has been run, the flags are dropped and the
+// log is written exactly like before, so nothing breaks.
+const isMissingLogFlagColumn = (err) =>
+  !!err &&
+  (err.code === "42703" ||
+    err.code === "PGRST204" ||
+    /was_accepted|return_reason/i.test(err.message || ""));
+const isMissingAcceptanceCol = (err) =>
+  !!err &&
+  (err.code === "42703" ||
+    err.code === "PGRST204" ||
+    /acceptance_status/i.test(err.message || ""));
+
+let warnedLogFlags = false;
+const stripLogFlags = (rows) =>
+  rows.map(({ was_accepted, return_reason, ...rest }) => rest);
+
+// upsert into case_carryover_log / case_count_carryover_log; retries once
+// without the two new columns if the migration has not been run yet.
+async function upsertCarryoverLog(table, rows, onConflict) {
+  const list = Array.isArray(rows) ? rows : [rows];
+  if (list.length === 0) return { error: null };
+  const opts = { onConflict, ignoreDuplicates: true };
+  let res = await supabase.from(table).upsert(list, opts);
+  if (res.error && isMissingLogFlagColumn(res.error)) {
+    if (!warnedLogFlags) {
+      warnedLogFlags = true;
+      console.warn(
+        "[carryover] was_accepted / return_reason columns missing - run sql/carryover_acceptance_flags.sql. Logging without them.",
+      );
+    }
+    res = await supabase.from(table).upsert(stripLogFlags(list), opts);
+  }
+  return res;
+}
+
+// what the history row says about acceptance, from the row's own state
+function acceptFlags(acceptanceStatus) {
+  if (acceptanceStatus === "PENDING") {
+    return { was_accepted: false, return_reason: "NOT_ACCEPTED_ROLLOVER" };
+  }
+  if (acceptanceStatus) {
+    return { was_accepted: true, return_reason: "ACCEPTED_NOT_SUBMITTED" };
+  }
+  return {}; // acceptance columns not available: leave the DB default
+}
+
 // ---- timezone helpers -------------------------------------------------
 
 // Offset (in minutes) of APP_TIMEZONE from UTC at the given instant.
@@ -123,12 +172,13 @@ async function rolloverPendingCases(organizationId = null) {
   // allocation_status flips to PENDING), so re-querying from the top
   // each time always yields the next batch.
   // Hard cap on loops so a bad row can never spin forever.
+  let withAcc = true; // false when the acceptance_* migration is missing
+  const BASE_COLS =
+    "id, organization_id, case_number, product_id, client_id, subclient_id, work_date, assigned_employee_id, allocated_at";
   for (let loop = 0; loop < 200; loop++) {
     let q = supabase
       .from("service_cases")
-      .select(
-        "id, organization_id, case_number, product_id, client_id, subclient_id, work_date, assigned_employee_id, allocated_at",
-      )
+      .select(withAcc ? `${BASE_COLS}, acceptance_status` : BASE_COLS)
       .eq("allocation_status", "ALLOCATED")
       .not("assigned_employee_id", "is", null)
       .lt("allocated_at", cutoff)
@@ -138,6 +188,10 @@ async function rolloverPendingCases(organizationId = null) {
     if (organizationId) q = q.eq("organization_id", organizationId);
 
     const { data: candidates, error } = await q;
+    if (error && withAcc && isMissingAcceptanceCol(error)) {
+      withAcc = false;
+      continue;
+    }
     if (error) throw error;
     if (!candidates || candidates.length === 0) break;
 
@@ -152,13 +206,14 @@ async function rolloverPendingCases(organizationId = null) {
       work_date: c.work_date || null,
       employee_id: String(c.assigned_employee_id),
       allocated_at: c.allocated_at,
+      // NEW: was it ever accepted? (never accepted -> "Not accepted" tag)
+      ...(withAcc ? acceptFlags(c.acceptance_status) : {}),
     }));
-    const { error: logError } = await supabase
-      .from("case_carryover_log")
-      .upsert(logRows, {
-        onConflict: "case_id,employee_id,allocated_at",
-        ignoreDuplicates: true,
-      });
+    const { error: logError } = await upsertCarryoverLog(
+      "case_carryover_log",
+      logRows,
+      "case_id,employee_id,allocated_at",
+    );
     if (logError) throw logError;
 
     // 2) send the cases back to the pool. The same guards are repeated
@@ -172,6 +227,14 @@ async function rolloverPendingCases(organizationId = null) {
         allocation_status: "PENDING",
         allocated_at: null,
         allocated_by: null,
+        // back to the default for the next allocation
+        ...(withAcc
+          ? {
+              acceptance_status: "ACCEPTED",
+              accepted_at: null,
+              acceptance_reminder_sent_at: null,
+            }
+          : {}),
       })
       .in("id", ids)
       .eq("allocation_status", "ALLOCATED")
@@ -235,22 +298,34 @@ async function rolloverPendingCounts(organizationId = null) {
 
   // 1) every allocation made on an earlier day (paged, read-only first so
   //    deleting rows below can't shift the pages).
-  const allocs = [];
-  for (let from = 0; from < 100000; from += BATCH) {
-    let q = supabase
-      .from("service_case_count_allocations")
-      .select(
-        "organization_id, count_id, employee_id, quantity, fulfilled_quantity, allocated_at",
-      )
-      .lt("allocated_at", cutoff)
-      .gte("allocated_at", since)
-      .order("allocated_at", { ascending: true })
-      .range(from, from + BATCH - 1);
-    if (organizationId) q = q.eq("organization_id", organizationId);
-    const { data, error } = await q;
-    if (error) throw error;
-    allocs.push(...(data || []));
-    if (!data || data.length < BATCH) break;
+  const ALLOC_COLS =
+    "organization_id, count_id, employee_id, quantity, fulfilled_quantity, allocated_at";
+  const readAllocs = async (cols) => {
+    const out = [];
+    for (let from = 0; from < 100000; from += BATCH) {
+      let q = supabase
+        .from("service_case_count_allocations")
+        .select(cols)
+        .lt("allocated_at", cutoff)
+        .gte("allocated_at", since)
+        .order("allocated_at", { ascending: true })
+        .range(from, from + BATCH - 1);
+      if (organizationId) q = q.eq("organization_id", organizationId);
+      const { data, error } = await q;
+      if (error) throw error;
+      out.push(...(data || []));
+      if (!data || data.length < BATCH) break;
+    }
+    return out;
+  };
+  let allocs;
+  let countsHaveAcc = true;
+  try {
+    allocs = await readAllocs(`${ALLOC_COLS}, acceptance_status`);
+  } catch (e) {
+    if (!isMissingAcceptanceCol(e)) throw e;
+    countsHaveAcc = false;
+    allocs = await readAllocs(ALLOC_COLS);
   }
 
   // 2) only the ones that still have units without a case number
@@ -288,13 +363,13 @@ async function rolloverPendingCounts(organizationId = null) {
       employee_id: String(a.employee_id),
       allocated_at: a.allocated_at,
       returned_quantity: returnedQty,
+      ...(countsHaveAcc ? acceptFlags(a.acceptance_status) : {}),
     };
-    const { error: logErr } = await supabase
-      .from("case_count_carryover_log")
-      .upsert(logRow, {
-        onConflict: "count_id,employee_id,allocated_at",
-        ignoreDuplicates: true,
-      });
+    const { error: logErr } = await upsertCarryoverLog(
+      "case_count_carryover_log",
+      logRow,
+      "count_id,employee_id,allocated_at",
+    );
     if (logErr) throw logErr;
 
     // Return the units. Guarded on the exact quantity / fulfilled values we
@@ -502,16 +577,23 @@ async function releaseCasesForEmployee(organizationId, employeeId, mode) {
   let total = 0;
 
   // 1) cases WITH case numbers
-  const { data: open, error } = await supabase
-    .from("service_cases")
-    .select(
-      "id, organization_id, case_number, product_id, client_id, subclient_id, work_date, assigned_employee_id, allocated_at",
-    )
-    .eq("organization_id", organizationId)
-    .eq("assigned_employee_id", employeeId)
-    .eq("allocation_status", "ALLOCATED")
-    .or("submission_status.is.null,submission_status.eq.PENDING")
-    .order("allocated_at", { ascending: false });
+  const OPEN_COLS =
+    "id, organization_id, case_number, product_id, client_id, subclient_id, work_date, assigned_employee_id, allocated_at";
+  const loadOpen = (cols) =>
+    supabase
+      .from("service_cases")
+      .select(cols)
+      .eq("organization_id", organizationId)
+      .eq("assigned_employee_id", employeeId)
+      .eq("allocation_status", "ALLOCATED")
+      .or("submission_status.is.null,submission_status.eq.PENDING")
+      .order("allocated_at", { ascending: false });
+  let openHasAcc = true;
+  let { data: open, error } = await loadOpen(`${OPEN_COLS}, acceptance_status`);
+  if (error && isMissingAcceptanceCol(error)) {
+    openHasAcc = false;
+    ({ data: open, error } = await loadOpen(OPEN_COLS));
+  }
   if (error) throw error;
 
   const ids = (open || []).map((c) => c.id);
@@ -529,26 +611,22 @@ async function releaseCasesForEmployee(organizationId, employeeId, mode) {
       (c) => toReturnSet.has(String(c.id)) && c.allocated_at,
     );
     if (logged.length > 0) {
-      const { error: logError } = await supabase
-        .from("case_carryover_log")
-        .upsert(
-          logged.map((c) => ({
-            organization_id: String(c.organization_id),
-            case_id: String(c.id),
-            case_number: c.case_number,
-            product_id: c.product_id != null ? String(c.product_id) : null,
-            client_id: c.client_id != null ? String(c.client_id) : null,
-            subclient_id:
-              c.subclient_id != null ? String(c.subclient_id) : null,
-            work_date: c.work_date || null,
-            employee_id: String(c.assigned_employee_id),
-            allocated_at: c.allocated_at,
-          })),
-          {
-            onConflict: "case_id,employee_id,allocated_at",
-            ignoreDuplicates: true,
-          },
-        );
+      const { error: logError } = await upsertCarryoverLog(
+        "case_carryover_log",
+        logged.map((c) => ({
+          organization_id: String(c.organization_id),
+          case_id: String(c.id),
+          case_number: c.case_number,
+          product_id: c.product_id != null ? String(c.product_id) : null,
+          client_id: c.client_id != null ? String(c.client_id) : null,
+          subclient_id: c.subclient_id != null ? String(c.subclient_id) : null,
+          work_date: c.work_date || null,
+          employee_id: String(c.assigned_employee_id),
+          allocated_at: c.allocated_at,
+          ...(openHasAcc ? acceptFlags(c.acceptance_status) : {}),
+        })),
+        "case_id,employee_id,allocated_at",
+      );
       if (logError)
         console.error(
           "releaseCasesForEmployee: history log failed:",
@@ -565,6 +643,13 @@ async function releaseCasesForEmployee(organizationId, employeeId, mode) {
         allocation_status: "PENDING",
         allocated_at: null,
         allocated_by: null,
+        ...(openHasAcc
+          ? {
+              acceptance_status: "ACCEPTED",
+              accepted_at: null,
+              acceptance_reminder_sent_at: null,
+            }
+          : {}),
       })
       .in("id", toReturn)
       .eq("assigned_employee_id", employeeId)
@@ -672,4 +757,5 @@ module.exports = {
   todayYmdInAppTz,
   releaseCasesForEmployee,
   releaseCountAllocationsForEmployee,
+  upsertCarryoverLog,
 };
