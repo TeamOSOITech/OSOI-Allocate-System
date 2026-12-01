@@ -153,6 +153,7 @@ export default function SettingsModal({
     const [canViewLeads, setCanViewLeads] = useState(false);
     const [leadsDownloading, setLeadsDownloading] = useState(false);
     const [leadsError, setLeadsError] = useState("");
+    const [leadsStats, setLeadsStats] = useState<{ last24h: number; total: number } | null>(null);
     const [narrow, setNarrow] = useState(
         typeof window !== "undefined" ? window.innerWidth < 640 : false
     );
@@ -303,6 +304,24 @@ export default function SettingsModal({
             alive = false;
         };
     }, [open]);
+
+    // Counts (last 24 hours + total) each time the Leads section is opened.
+    useEffect(() => {
+        if (!open || !canViewLeads || section !== "leads") return;
+        let alive = true;
+        (async () => {
+            try {
+                const res = await authFetch(`${API_BASE}/api/leads/stats`, { cache: "no-store" });
+                const json = await res.json();
+                if (alive && res.ok && json?.success) setLeadsStats(json.data);
+            } catch {
+                /* counts are optional; the download still works */
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [open, canViewLeads, section]);
 
     const downloadLeads = async () => {
         if (leadsDownloading) return;
@@ -1080,6 +1099,104 @@ export default function SettingsModal({
                                     Download all of them as an Excel file — newest first, with name,
                                     organisation, employees, email, contact and the date.
                                 </p>
+                                {leadsStats && (
+                                    <div
+                                        style={{
+                                            display: "flex",
+                                            gap: 12,
+                                            flexWrap: "wrap",
+                                            marginBottom: 14,
+                                        }}
+                                    >
+                                        <div
+                                            style={{
+                                                flex: 1,
+                                                minWidth: 180,
+                                                padding: "14px 16px",
+                                                borderRadius: 14,
+                                                border: "1px solid #E6E9F3",
+                                                background:
+                                                    leadsStats.last24h > 0 ? "#F0FDF9" : "#fff",
+                                            }}
+                                        >
+                                            <div
+                                                style={{
+                                                    fontSize: 12.5,
+                                                    color: "#6b7a90",
+                                                    fontWeight: 600,
+                                                }}
+                                            >
+                                                Last 24 hours
+                                            </div>
+                                            <div
+                                                style={{
+                                                    fontSize: leadsStats.last24h > 0 ? 30 : 16,
+                                                    fontWeight: 800,
+                                                    color: "#16233a",
+                                                    marginTop: 4,
+                                                    lineHeight: 1.2,
+                                                }}
+                                            >
+                                                {leadsStats.last24h > 0
+                                                    ? leadsStats.last24h
+                                                    : "No leads"}
+                                            </div>
+                                            <div
+                                                style={{
+                                                    fontSize: 12.5,
+                                                    color: "#6b7a90",
+                                                    marginTop: 2,
+                                                }}
+                                            >
+                                                {leadsStats.last24h > 0
+                                                    ? leadsStats.last24h === 1
+                                                        ? "lead received"
+                                                        : "leads received"
+                                                    : "received in the last 24 hours"}
+                                            </div>
+                                        </div>
+                                        <div
+                                            style={{
+                                                flex: 1,
+                                                minWidth: 180,
+                                                padding: "14px 16px",
+                                                borderRadius: 14,
+                                                border: "1px solid #E6E9F3",
+                                                background: "#fff",
+                                            }}
+                                        >
+                                            <div
+                                                style={{
+                                                    fontSize: 12.5,
+                                                    color: "#6b7a90",
+                                                    fontWeight: 600,
+                                                }}
+                                            >
+                                                Total leads
+                                            </div>
+                                            <div
+                                                style={{
+                                                    fontSize: 30,
+                                                    fontWeight: 800,
+                                                    color: "#16233a",
+                                                    marginTop: 4,
+                                                    lineHeight: 1.2,
+                                                }}
+                                            >
+                                                {leadsStats.total}
+                                            </div>
+                                            <div
+                                                style={{
+                                                    fontSize: 12.5,
+                                                    color: "#6b7a90",
+                                                    marginTop: 2,
+                                                }}
+                                            >
+                                                since the beginning
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                                 <div style={s.card}>
                                     <div style={{ minWidth: 0 }}>
                                         <div style={{ fontWeight: 600, fontSize: 14 }}>

@@ -16,6 +16,7 @@
 // email is on LEADS_VIEWER_EMAIL_DOMAIN (default "legal.com") AND who are
 // Global Admin (SUPER_ADMIN) can read them:
 //   GET /api/leads/access -> { canViewLeads }
+//   GET /api/leads/stats  -> { last24h, total }
 //   GET /api/leads/export -> Excel (.xlsx) of all leads (403 for everyone else)
 
 const router = require("express").Router();
@@ -269,6 +270,34 @@ router.get("/access", authenticate, (req, res) => {
         }
       : { canViewLeads: true },
   });
+});
+
+// Counts for the Settings -> Leads screen: leads in the last 24 hours + total.
+router.get("/stats", authenticate, requireLeadsViewer, async (req, res) => {
+  try {
+    res.set("Cache-Control", "no-store");
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const [last, all] = await Promise.all([
+      supabase
+        .from("demo_requests")
+        .select("id", { count: "exact", head: true })
+        .gte("created_at", since),
+      supabase
+        .from("demo_requests")
+        .select("id", { count: "exact", head: true }),
+    ]);
+    if (last.error) throw last.error;
+    if (all.error) throw all.error;
+    return res.json({
+      success: true,
+      data: { last24h: last.count ?? 0, total: all.count ?? 0 },
+    });
+  } catch (err) {
+    console.error("LEADS stats error:", err);
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not load lead counts." });
+  }
 });
 
 // Excel download of EVERY lead, newest first — same column order as always:
