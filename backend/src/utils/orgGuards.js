@@ -26,6 +26,30 @@ async function allEmployeesInOrg(employeeIds, organizationId) {
   return unique.every((id) => found.has(id));
 }
 
+/**
+ * Of the given employee ids, returns the ones who had already left the
+ * company before `ymd` (Date of Exit earlier than that date = archived).
+ * They must not be allocated work or marked present / on leave for that
+ * date, but their earlier records stay untouched.
+ */
+async function findEmployeesGoneBy(employeeIds, organizationId, ymd) {
+  const unique = [...new Set((employeeIds || []).filter(Boolean))];
+  if (unique.length === 0 || !ymd) return [];
+
+  const { data, error } = await supabase
+    .from("user_master")
+    .select('"Auth User Id"')
+    .eq("organization_id", organizationId)
+    .in("Auth User Id", unique)
+    .not("Date of Exit", "is", null)
+    .lt("Date of Exit", ymd);
+  if (error) {
+    console.error("findEmployeesGoneBy failed:", error.message || error);
+    return []; // best effort - never block allocation on a lookup failure
+  }
+  return (data || []).map((r) => r["Auth User Id"]);
+}
+
 // YYYY-MM-DD, and a real calendar date.
 function isIsoDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -40,4 +64,9 @@ function escapeLikeWildcards(value) {
   return String(value).replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-module.exports = { allEmployeesInOrg, isIsoDate, escapeLikeWildcards };
+module.exports = {
+  allEmployeesInOrg,
+  findEmployeesGoneBy,
+  isIsoDate,
+  escapeLikeWildcards,
+};

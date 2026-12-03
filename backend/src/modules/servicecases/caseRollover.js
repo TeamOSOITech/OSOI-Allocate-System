@@ -690,6 +690,67 @@ async function releaseCasesForEmployee(organizationId, employeeId, mode) {
   return total;
 }
 
+// Employees who have LEFT (Date of Exit before today = archived): everything
+// they still hold - unsubmitted cases and count-only units - goes back to the
+// pool, exactly like leave. Only people who really hold open work are touched,
+// so this stays cheap when it runs every few minutes.
+async function releaseWorkOfExitedEmployees(organizationId = null) {
+  const today = todayYmdInAppTz();
+  let q = supabase
+    .from("user_master")
+    .select('"Auth User Id", organization_id')
+    .not("Date of Exit", "is", null)
+    .lt("Date of Exit", today);
+  if (organizationId) q = q.eq("organization_id", organizationId);
+  const { data: gone, error } = await q;
+  if (error) {
+    console.error("releaseWorkOfExitedEmployees:", error.message || error);
+    return 0;
+  }
+  if (!gone || gone.length === 0) return 0;
+
+  const orgOf = new Map(
+    gone.map((g) => [String(g["Auth User Id"]), g.organization_id]),
+  );
+  const ids = [...orgOf.keys()];
+  const holders = new Set();
+
+  // (chunked so a long list of ex-employees never makes the request too big)
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const { data: cases } = await supabase
+      .from("service_cases")
+      .select("assigned_employee_id")
+      .in("assigned_employee_id", chunk)
+      .eq("allocation_status", "ALLOCATED")
+      .or("submission_status.is.null,submission_status.eq.PENDING")
+      .limit(1000);
+    (cases || []).forEach((c) => holders.add(String(c.assigned_employee_id)));
+
+    const { data: counts } = await supabase
+      .from("service_case_count_allocations")
+      .select("employee_id, quantity, fulfilled_quantity")
+      .in("employee_id", chunk);
+    (counts || []).forEach((c) => {
+      if ((c.quantity || 0) - (c.fulfilled_quantity || 0) > 0)
+        holders.add(String(c.employee_id));
+    });
+  }
+
+  let released = 0;
+  for (const id of holders) {
+    try {
+      released += await releaseCasesForEmployee(orgOf.get(id), id, "ALL");
+    } catch (err) {
+      console.error(
+        "releaseWorkOfExitedEmployees: release failed:",
+        err?.message || err,
+      );
+    }
+  }
+  return released;
+}
+
 async function rolloverAllOrgs() {
   const n = await rolloverPendingCases(null);
   if (n > 0) {
@@ -749,6 +810,7 @@ async function ensureRollover(organizationId) {
 }
 
 module.exports = {
+  releaseWorkOfExitedEmployees,
   rolloverPendingCases,
   rolloverPendingCounts,
   rolloverAllOrgs,

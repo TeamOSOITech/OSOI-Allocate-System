@@ -161,14 +161,17 @@ export default function TodaysAllocationEmployees({
 
     const fetchEmployees = useCallback(async () => {
         try {
-            const res = await authFetch(`${API_BASE}/api/employees`);
+            // activeOnly: archived (exited) employees don't show up for allocation or leave marking
+            const res = await authFetch(
+                `${API_BASE}/api/employees?activeOnly=1&asOf=${encodeURIComponent(workDate)}`
+            );
             const json = await res.json();
             if (!res.ok) return;
             setEmployees(Array.isArray(json) ? json : json.data || []);
         } catch (err) {
             console.error("Failed to fetch employees:", err);
         }
-    }, []);
+    }, [workDate]);
 
     const fetchAttendance = useCallback(async () => {
         setLoading(true);

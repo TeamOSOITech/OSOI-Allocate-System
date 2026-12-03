@@ -12,7 +12,11 @@
 
 const { sendError } = require("../../utils/response");
 const attendanceService = require("./attendance.service");
-const { allEmployeesInOrg, isIsoDate } = require("../../utils/orgGuards");
+const {
+  allEmployeesInOrg,
+  findEmployeesGoneBy,
+  isIsoDate,
+} = require("../../utils/orgGuards");
 const {
   todayYmdInAppTz,
   releaseCasesForEmployee,
@@ -88,6 +92,22 @@ async function bulkMarkAttendance(req, res) {
       return res.status(404).json({
         success: false,
         message: "One or more employees were not found in your organization.",
+      });
+    }
+
+    // An archived employee (Date of Exit before this date) can't be marked
+    // present / absent / on leave for a day after they left. Earlier dates
+    // keep working so old records can still be corrected.
+    const gone = await findEmployeesGoneBy(
+      records.map((r) => r.employeeId),
+      req.user.organizationId,
+      date,
+    );
+    if (gone.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "One or more employees have left (archived) and can't be marked for this date.",
       });
     }
 

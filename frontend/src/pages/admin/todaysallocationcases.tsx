@@ -506,7 +506,8 @@ export default function TodaysAllocationCases({
 
     const fetchEmployees = useCallback(async () => {
         try {
-            const res = await authFetch(`${API_BASE}/api/employees`);
+            // activeOnly: archived (exited) employees can't be allocated cases
+            const res = await authFetch(`${API_BASE}/api/employees?activeOnly=1`);
             const json = await res.json();
             if (!res.ok) return;
             setEmployees(Array.isArray(json) ? json : json.data || []);

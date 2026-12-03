@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
-import type { CSSProperties } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import { authFetch } from "../../utils/authFetch";
 import { useRoleLabels } from "../../context/roleLabelsContext";
@@ -8,6 +9,108 @@ import { useCollarMode } from "../../context/collarmode";
 //import Sidebar from "../../components/sidebar";
 
 const MOBILE_BREAKPOINT = 768;
+
+// One "⋯" button that opens a small Archive / Restore + Delete menu. Used only
+// for the Global Admin, who has both actions, so the row keeps a single button
+// instead of two. Rendered in a portal so table/card overflow never clips it.
+function RowActionMenu({
+    name,
+    inactive,
+    small,
+    onArchive,
+    onRestore,
+    onDelete,
+}: {
+    name: string;
+    inactive: boolean;
+    small?: boolean;
+    onArchive: () => void;
+    onRestore: () => void;
+    onDelete: () => void;
+}) {
+    const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+    const btnRef = useRef<HTMLButtonElement | null>(null);
+
+    useEffect(() => {
+        if (!pos) return;
+        const close = () => setPos(null);
+        window.addEventListener("scroll", close, true);
+        window.addEventListener("resize", close);
+        return () => {
+            window.removeEventListener("scroll", close, true);
+            window.removeEventListener("resize", close);
+        };
+    }, [pos]);
+
+    const toggle = (e: ReactMouseEvent) => {
+        e.stopPropagation();
+        if (pos) {
+            setPos(null);
+            return;
+        }
+        const r = btnRef.current?.getBoundingClientRect();
+        if (!r) return;
+        const menuW = 150;
+        const menuH = 84;
+        const top = r.bottom + menuH + 8 > window.innerHeight ? r.top - menuH - 4 : r.bottom + 4;
+        setPos({ top, left: Math.max(8, r.right - menuW) });
+    };
+    const run = (fn: () => void) => (e: ReactMouseEvent) => {
+        e.stopPropagation();
+        setPos(null);
+        fn();
+    };
+
+    return (
+        <>
+            <button
+                ref={btnRef}
+                type="button"
+                className={small ? "emp-icon-btn-sm emp-icon-btn-sm-edit" : "cl-icon-btn"}
+                style={small ? styles.moreIconBtnSmall : styles.iconBtnTable}
+                aria-label={`More actions for ${name}`}
+                title="More actions"
+                onClick={toggle}
+            >
+                <i
+                    className="ti ti-dots-vertical"
+                    style={{ fontSize: small ? undefined : fontSize.base }}
+                />
+            </button>
+            {pos &&
+                createPortal(
+                    <>
+                        <div
+                            style={styles.menuBackdrop}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setPos(null);
+                            }}
+                        />
+                        <div style={{ ...styles.menuPopover, top: pos.top, left: pos.left }}>
+                            <button
+                                type="button"
+                                style={styles.menuItem}
+                                onClick={run(inactive ? onRestore : onArchive)}
+                            >
+                                <i className={inactive ? "ti ti-arrow-back-up" : "ti ti-archive"} />
+                                {inactive ? "Restore" : "Archive"}
+                            </button>
+                            <button
+                                type="button"
+                                style={{ ...styles.menuItem, color: "#dc2626" }}
+                                onClick={run(onDelete)}
+                            >
+                                <i className="ti ti-trash" />
+                                Delete
+                            </button>
+                        </div>
+                    </>,
+                    document.body
+                )}
+        </>
+    );
+}
 
 function useIsMobile() {
     const [isMobile, setIsMobile] = useState(
@@ -250,19 +353,17 @@ export default function Employees() {
         const allowed = EDITABLE_TARGET_ROLES[role] || [];
         return allowed.includes(employee?.role || "");
     };
-    // NEW: Delete is narrower than Edit — only Super Admin and Ops
-    // Manager can delete an employee record; Process Lead can create/edit
-    // but never delete (matches DELETABLE_TARGET_ROLES in the backend's
-    // src/config/permissions.js). Ops Manager can delete Process Lead /
-    // Vertical Head / Team Member records, but not another Ops Manager,
-    // Audit Manager, or Super Admin.
-    const canDeleteEmployee = (employee: Employee | null | undefined) => {
-        if (role === "SUPER_ADMIN") return true;
-        if (role === "OPS_MANAGER") {
-            return ["PROCESS_LEAD", "VERTICAL_HEAD", "TEAM_MEMBER"].includes(employee?.role || "");
-        }
-        return false;
-    };
+    // CHANGED: permanent Delete is Global Admin (SUPER_ADMIN) ONLY (matches
+    // DELETABLE_TARGET_ROLES in the backend's src/config/permissions.js).
+    // Every other role that can edit an employee uses Archive instead (sets
+    // a Date of Exit -> the person becomes Inactive, previous records stay).
+    const canDeleteEmployee = (_employee: Employee | null | undefined) => role === "SUPER_ADMIN";
+    // Archive: anyone who may edit this employee, except themselves (that
+    // would lock their own account).
+    const canArchiveEmployee = (employee: Employee | null | undefined) =>
+        !!employee &&
+        canEditEmployee(employee) &&
+        String(employee.id) !== String(currentUser?.id ?? "");
     // CHANGED: Role used to be Super Admin only (one global flag). It's now
     // decided per employee:
     //   * Super Admin  -> can change anyone's role, to any of the six roles.
@@ -297,6 +398,9 @@ export default function Employees() {
     // A–Z / Z–A sort by name (toggled by the arrow button in the filter row).
     const [sortAsc, setSortAsc] = useState(true);
     const [departmentFilter, setDepartmentFilter] = useState("All");
+    // Inactive (archived) employees are hidden by default; pick "Inactive"
+    // or "All" to see them again.
+    const [statusFilter, setStatusFilter] = useState<"Active" | "Inactive" | "All">("Active");
     // NEW: "My Team" vs "Organisation" scope. Defaults to My Team — the
     // page opens showing only people on the logged-in user's own team,
     // same as everyone is used to from their own day-to-day view.
@@ -337,6 +441,88 @@ export default function Employees() {
     // ---- Reset Password (Super Admin / Ops Manager only) ----
     const [showResetModal, setShowResetModal] = useState(false);
     const [resetPasswordValue, setResetPasswordValue] = useState("");
+    // ---- Archive / Restore (Date of Exit) ----
+    // Archiving = setting the Date of Exit (last working day). From the next
+    // day the person is Inactive: no login, not listed for allocation or
+    // leave marking. Everything they did before stays in reports/history.
+    // Restore = clearing the Date of Exit.
+    const todayIst = () =>
+        new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const [archiveTarget, setArchiveTarget] = useState<Employee | null>(null);
+    const [archiveDate, setArchiveDate] = useState("");
+    const [archiving, setArchiving] = useState(false);
+    const [archiveError, setArchiveError] = useState("");
+
+    const openArchive = (employee: Employee) => {
+        if (!canArchiveEmployee(employee)) return;
+        setArchiveError("");
+        setArchiveDate(todayIst());
+        setArchiveTarget(employee);
+    };
+    const closeArchive = () => {
+        if (archiving) return;
+        setArchiveTarget(null);
+        setArchiveError("");
+    };
+
+    const applyExitDate = async (employee: Employee, exit: string | null) => {
+        const res = await authFetch(`${apiBase}/api/employees/${employee.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ exitDate: exit }),
+        });
+        if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            throw new Error(body?.error || "Update failed");
+        }
+        const status: EntityStatus = exit && exit < todayIst() ? "Inactive" : "Active";
+        setEmployees((prev) =>
+            prev.map((e) => (e.id === employee.id ? { ...e, exitDate: exit, status } : e))
+        );
+        setSelectedEmployee((prev) =>
+            prev && prev.id === employee.id ? { ...prev, exitDate: exit, status } : prev
+        );
+    };
+
+    const confirmArchive = async () => {
+        if (!archiveTarget) return;
+        const joinYmd = archiveTarget.joiningDate
+            ? String(archiveTarget.joiningDate).slice(0, 10)
+            : "";
+        if (!archiveDate) {
+            setArchiveError("Please select the Date of Exit.");
+            return;
+        }
+        if (joinYmd && archiveDate < joinYmd) {
+            setArchiveError("Date of Exit can't be before the Joining Date.");
+            return;
+        }
+        setArchiving(true);
+        setArchiveError("");
+        try {
+            await applyExitDate(archiveTarget, archiveDate);
+            setArchiveTarget(null);
+        } catch (err: any) {
+            setArchiveError(err?.message || "Unable to archive employee.");
+        } finally {
+            setArchiving(false);
+        }
+    };
+
+    const handleRestore = async (employee: Employee) => {
+        if (!canArchiveEmployee(employee)) return;
+        const ok = window.confirm(
+            `Restore ${employee.name}? The Date of Exit will be cleared and they will ` +
+                "appear in allocation and leave marking again."
+        );
+        if (!ok) return;
+        try {
+            await applyExitDate(employee, null);
+        } catch (err: any) {
+            alert(err?.message || "Unable to restore employee.");
+        }
+    };
+
     const [resetShowPassword, setResetShowPassword] = useState(false);
     const [resetting, setResetting] = useState(false);
     const [resetError, setResetError] = useState("");
@@ -674,7 +860,7 @@ export default function Employees() {
     };
 
     const handleDelete = (employee: Employee) => {
-        if (!canEditEmployee(employee)) return;
+        if (!canDeleteEmployee(employee)) return;
         setEmployeeToDelete(employee);
         setShowDeleteModal(true);
     };
@@ -876,7 +1062,12 @@ export default function Employees() {
                 // down to, so scope quietly behaves like "Organisation"
                 // instead of showing an empty page.
                 const matchesScope = scope === "org" || !myTeam || e.team === myTeam;
-                return matchesSearch && matchesDepartment && matchesScope;
+                const matchesStatus =
+                    statusFilter === "All" ||
+                    (statusFilter === "Inactive"
+                        ? e.status === "Inactive"
+                        : e.status !== "Inactive");
+                return matchesSearch && matchesDepartment && matchesScope && matchesStatus;
             })
             .sort(
                 (a, b) =>
@@ -885,7 +1076,7 @@ export default function Employees() {
                         numeric: true,
                     }) * (sortAsc ? 1 : -1)
             );
-    }, [employees, search, departmentFilter, scope, myTeam, sortAsc]);
+    }, [employees, search, departmentFilter, statusFilter, scope, myTeam, sortAsc]);
 
     // Ids eligible for bulk selection: currently visible (matches
     // search/department filters) AND this role is actually allowed to
@@ -1008,6 +1199,20 @@ export default function Employees() {
                                     {d}
                                 </option>
                             ))}
+                        </select>
+
+                        <select
+                            className="emp-select"
+                            style={styles.filterSelect}
+                            value={statusFilter}
+                            onChange={(e) =>
+                                setStatusFilter(e.target.value as "Active" | "Inactive" | "All")
+                            }
+                            aria-label="Status"
+                        >
+                            <option value="Active">Status: Active</option>
+                            <option value="Inactive">Status: Inactive</option>
+                            <option value="All">Status: All</option>
                         </select>
 
                         {/* Sort toggle: A–Z (up arrow) / Z–A (down arrow), by name. */}
@@ -1384,27 +1589,82 @@ export default function Employees() {
                                                                     />
                                                                 </button>
                                                             )}
-                                                            {canDeleteEmployee(emp) && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="cl-icon-btn-danger"
-                                                                    style={
-                                                                        styles.iconBtnDangerTable
-                                                                    }
-                                                                    aria-label={`Delete ${emp.name}`}
-                                                                    title="Delete employee"
-                                                                    onClick={() =>
-                                                                        handleDelete(emp)
-                                                                    }
-                                                                >
-                                                                    <i
-                                                                        className="ti ti-trash"
-                                                                        style={{
-                                                                            fontSize: fontSize.base,
-                                                                        }}
+                                                            {canArchiveEmployee(emp) &&
+                                                                canDeleteEmployee(emp) && (
+                                                                    <RowActionMenu
+                                                                        name={emp.name}
+                                                                        inactive={
+                                                                            emp.status ===
+                                                                            "Inactive"
+                                                                        }
+                                                                        onArchive={() =>
+                                                                            openArchive(emp)
+                                                                        }
+                                                                        onRestore={() =>
+                                                                            handleRestore(emp)
+                                                                        }
+                                                                        onDelete={() =>
+                                                                            handleDelete(emp)
+                                                                        }
                                                                     />
-                                                                </button>
-                                                            )}
+                                                                )}
+                                                            {canArchiveEmployee(emp) &&
+                                                                !canDeleteEmployee(emp) && (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="cl-icon-btn"
+                                                                        style={styles.iconBtnTable}
+                                                                        aria-label={`${emp.status === "Inactive" ? "Restore" : "Archive"} ${emp.name}`}
+                                                                        title={
+                                                                            emp.status ===
+                                                                            "Inactive"
+                                                                                ? "Restore employee"
+                                                                                : "Archive employee"
+                                                                        }
+                                                                        onClick={() =>
+                                                                            emp.status ===
+                                                                            "Inactive"
+                                                                                ? handleRestore(emp)
+                                                                                : openArchive(emp)
+                                                                        }
+                                                                    >
+                                                                        <i
+                                                                            className={
+                                                                                emp.status ===
+                                                                                "Inactive"
+                                                                                    ? "ti ti-arrow-back-up"
+                                                                                    : "ti ti-archive"
+                                                                            }
+                                                                            style={{
+                                                                                fontSize:
+                                                                                    fontSize.base,
+                                                                            }}
+                                                                        />
+                                                                    </button>
+                                                                )}
+                                                            {canDeleteEmployee(emp) &&
+                                                                !canArchiveEmployee(emp) && (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="cl-icon-btn-danger"
+                                                                        style={
+                                                                            styles.iconBtnDangerTable
+                                                                        }
+                                                                        aria-label={`Delete ${emp.name}`}
+                                                                        title="Delete employee"
+                                                                        onClick={() =>
+                                                                            handleDelete(emp)
+                                                                        }
+                                                                    >
+                                                                        <i
+                                                                            className="ti ti-trash"
+                                                                            style={{
+                                                                                fontSize:
+                                                                                    fontSize.base,
+                                                                            }}
+                                                                        />
+                                                                    </button>
+                                                                )}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -1463,6 +1723,23 @@ export default function Employees() {
                                                     <span style={styles.cardDesignation}>
                                                         {emp.designation}
                                                     </span>
+                                                    <span
+                                                        style={{
+                                                            ...styles.statusPillTable,
+                                                            marginTop: 4,
+                                                            color:
+                                                                emp.status !== "Inactive"
+                                                                    ? "#0f8a78"
+                                                                    : "#6b7280",
+                                                            background:
+                                                                emp.status !== "Inactive"
+                                                                    ? "#e1f7f3"
+                                                                    : "#f1f0f5",
+                                                        }}
+                                                    >
+                                                        <span style={styles.statusDotTable} />
+                                                        {emp.status}
+                                                    </span>
                                                 </div>
 
                                                 <div style={styles.cardTopRight}>
@@ -1507,20 +1784,77 @@ export default function Employees() {
                                                             </button>
                                                         )}
 
-                                                        {canDeleteEmployee(emp) && (
-                                                            <button
-                                                                type="button"
-                                                                className="emp-icon-btn-sm emp-icon-btn-sm-delete"
-                                                                style={styles.deleteIconBtnSmall}
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    handleDelete(emp);
-                                                                }}
-                                                                aria-label={`Delete ${emp.name}`}
-                                                            >
-                                                                <i className="ti ti-trash" />
-                                                            </button>
-                                                        )}
+                                                        {canArchiveEmployee(emp) &&
+                                                            canDeleteEmployee(emp) && (
+                                                                <RowActionMenu
+                                                                    name={emp.name}
+                                                                    inactive={
+                                                                        emp.status === "Inactive"
+                                                                    }
+                                                                    small
+                                                                    onArchive={() =>
+                                                                        openArchive(emp)
+                                                                    }
+                                                                    onRestore={() =>
+                                                                        handleRestore(emp)
+                                                                    }
+                                                                    onDelete={() =>
+                                                                        handleDelete(emp)
+                                                                    }
+                                                                />
+                                                            )}
+                                                        {canArchiveEmployee(emp) &&
+                                                            !canDeleteEmployee(emp) && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="emp-icon-btn-sm emp-icon-btn-sm-edit"
+                                                                    style={
+                                                                        styles.archiveIconBtnSmall
+                                                                    }
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        if (
+                                                                            emp.status ===
+                                                                            "Inactive"
+                                                                        )
+                                                                            handleRestore(emp);
+                                                                        else openArchive(emp);
+                                                                    }}
+                                                                    aria-label={`${emp.status === "Inactive" ? "Restore" : "Archive"} ${emp.name}`}
+                                                                    title={
+                                                                        emp.status === "Inactive"
+                                                                            ? "Restore employee"
+                                                                            : "Archive employee"
+                                                                    }
+                                                                >
+                                                                    <i
+                                                                        className={
+                                                                            emp.status ===
+                                                                            "Inactive"
+                                                                                ? "ti ti-arrow-back-up"
+                                                                                : "ti ti-archive"
+                                                                        }
+                                                                    />
+                                                                </button>
+                                                            )}
+
+                                                        {canDeleteEmployee(emp) &&
+                                                            !canArchiveEmployee(emp) && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="emp-icon-btn-sm emp-icon-btn-sm-delete"
+                                                                    style={
+                                                                        styles.deleteIconBtnSmall
+                                                                    }
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        handleDelete(emp);
+                                                                    }}
+                                                                    aria-label={`Delete ${emp.name}`}
+                                                                >
+                                                                    <i className="ti ti-trash" />
+                                                                </button>
+                                                            )}
                                                     </div>
                                                 </div>
                                             </div>
@@ -1659,20 +1993,22 @@ export default function Employees() {
 
                                     <div style={styles.drawerHeaderRow}>
                                         {isEditingDrawer ? (
-                                            <select
-                                                className="emp-drawer-select"
-                                                style={styles.drawerStatusSelect}
-                                                value={drawerData.status}
-                                                onChange={(e) =>
-                                                    updateEditField(
-                                                        "status",
-                                                        e.target.value as EntityStatus
-                                                    )
-                                                }
+                                            <span
+                                                style={{
+                                                    ...styles.statusPill,
+                                                    color:
+                                                        drawerData.status !== "Inactive"
+                                                            ? "#12806f"
+                                                            : "#6b7280",
+                                                    background:
+                                                        drawerData.status !== "Inactive"
+                                                            ? "#d7f5f0"
+                                                            : "#f1f0f5",
+                                                }}
+                                                title="Status follows the Date of Exit"
                                             >
-                                                <option value="Active">Active</option>
-                                                <option value="Inactive">Inactive</option>
-                                            </select>
+                                                {drawerData.status}
+                                            </span>
                                         ) : (
                                             <span
                                                 style={{
@@ -2041,6 +2377,84 @@ export default function Employees() {
                 </div>
             )}
 
+            {/* Archive modal — sets the Date of Exit (anyone who can edit) */}
+            {archiveTarget && (
+                <div style={styles.modalOverlay}>
+                    <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
+                        <div style={styles.archiveModalIcon}>
+                            <i className="ti ti-archive" />
+                        </div>
+                        <h3
+                            style={{
+                                margin: "0 0 6px",
+                                fontSize: fontSize.xl,
+                                fontWeight: fontWeight.bold,
+                                color: "#16233a",
+                            }}
+                        >
+                            Archive {archiveTarget.name}?
+                        </h3>
+                        <p
+                            style={{
+                                margin: "0 0 14px",
+                                fontSize: fontSize.base,
+                                color: "#7d90a6",
+                            }}
+                        >
+                            Enter the Date of Exit (last working day). From the next day they become
+                            Inactive: no login, and they won't appear in allocation or leave
+                            marking. Their pending cases go back to the pool automatically, and
+                            their previous records stay in reports.
+                        </p>
+                        <input
+                            type="date"
+                            style={styles.archiveDateInput}
+                            value={archiveDate}
+                            min={
+                                archiveTarget.joiningDate
+                                    ? String(archiveTarget.joiningDate).slice(0, 10)
+                                    : undefined
+                            }
+                            onChange={(e) => setArchiveDate(e.target.value)}
+                            disabled={archiving}
+                        />
+                        {archiveError && (
+                            <p
+                                style={{
+                                    margin: "10px 0 0",
+                                    fontSize: fontSize.sm,
+                                    color: "#dc2626",
+                                }}
+                            >
+                                {archiveError}
+                            </p>
+                        )}
+                        <div style={styles.modalButtons}>
+                            <button
+                                type="button"
+                                style={styles.cancelButton}
+                                onClick={closeArchive}
+                                disabled={archiving}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                style={{
+                                    ...styles.archiveButton,
+                                    opacity: archiving ? 0.7 : 1,
+                                    cursor: archiving ? "not-allowed" : "pointer",
+                                }}
+                                onClick={confirmArchive}
+                                disabled={archiving}
+                            >
+                                {archiving ? "Archiving..." : "Archive"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Delete confirmation modal */}
             {showDeleteModal && employeeToDelete && (
                 <div style={styles.modalOverlay}>
@@ -2060,7 +2474,8 @@ export default function Employees() {
                         </h3>
                         <p style={{ margin: 0, fontSize: fontSize.base, color: "#7d90a6" }}>
                             Are you sure you want to remove this employee? Once deleted, their
-                            record can't be recovered.
+                            record can't be recovered. To keep their previous records, use Archive
+                            instead.
                         </p>
                         <div style={styles.modalButtons}>
                             <button
@@ -3057,6 +3472,66 @@ const styles: Record<string, CSSProperties> = {
         fontSize: fontSize.sm,
         transition: "filter .15s ease",
     },
+    moreIconBtnSmall: {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 24,
+        height: 24,
+        borderRadius: radius.sm,
+        border: "none",
+        background: "#eef1fb",
+        color: "#4a5fc7",
+        cursor: "pointer",
+        fontSize: fontSize.sm,
+        transition: "filter .15s ease",
+    },
+    menuBackdrop: {
+        position: "fixed",
+        inset: 0,
+        zIndex: 6000,
+        background: "transparent",
+    },
+    menuPopover: {
+        position: "fixed",
+        zIndex: 6001,
+        width: 150,
+        background: "#fff",
+        border: "1px solid #e7edf5",
+        borderRadius: radius.md,
+        boxShadow: "0 10px 30px rgba(23,44,84,.18)",
+        padding: 4,
+        display: "flex",
+        flexDirection: "column",
+    },
+    menuItem: {
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "8px 10px",
+        border: "none",
+        background: "transparent",
+        borderRadius: radius.sm,
+        cursor: "pointer",
+        fontSize: fontSize.sm,
+        fontWeight: fontWeight.medium,
+        color: "#374151",
+        textAlign: "left",
+    },
+    archiveIconBtnSmall: {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 24,
+        height: 24,
+        borderRadius: radius.sm,
+        border: "none",
+        background: "#fff4e5",
+        color: "#c2410c",
+        cursor: "pointer",
+        fontSize: fontSize.sm,
+        transition: "filter .15s ease",
+    },
     deleteIconBtnSmall: {
         display: "flex",
         alignItems: "center",
@@ -3410,6 +3885,35 @@ const styles: Record<string, CSSProperties> = {
         fontWeight: fontWeight.medium,
     },
 
+    archiveModalIcon: {
+        width: 70,
+        height: 70,
+        margin: "0 auto 15px",
+        borderRadius: radius.circle,
+        background: "#FFF4E5",
+        color: "#C2410C",
+        display: "flex",
+        justifyContent: "center",
+        alignItems: "center",
+        fontSize: fontSize["7xl"],
+    },
+    archiveDateInput: {
+        width: "100%",
+        boxSizing: "border-box",
+        padding: "9px 12px",
+        border: "1px solid #dbe6f0",
+        borderRadius: radius.sm,
+        fontSize: fontSize.base,
+    },
+    archiveButton: {
+        padding: "10px 22px",
+        border: "none",
+        borderRadius: radius.sm,
+        cursor: "pointer",
+        background: "#C2410C",
+        color: "#fff",
+        fontWeight: fontWeight.medium,
+    },
     deleteButton: {
         padding: "10px 22px",
         border: "none",

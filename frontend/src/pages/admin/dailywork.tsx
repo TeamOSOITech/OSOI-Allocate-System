@@ -155,7 +155,8 @@ export default function DailyWork() {
 
     const fetchEmployeeCount = async () => {
         try {
-            const res = await authFetch(`${API_BASE}/api/employees`);
+            // activeOnly: archived (exited) employees aren't counted for allocation
+            const res = await authFetch(`${API_BASE}/api/employees?activeOnly=1`);
             const json = await res.json();
             if (!res.ok) return;
             // employees endpoint returns a plain array, not { data: [...] }

@@ -8,6 +8,7 @@ const { todayInTz } = require("../../utils/dates");
 //   DELETE /api/employee-leaves/:id
 
 const supabase = require("../../config/supabaseClient");
+const { findEmployeesGoneBy } = require("../../utils/orgGuards");
 const {
   todayYmdInAppTz,
   releaseCasesForEmployee,
@@ -119,6 +120,15 @@ async function createLeaves(req, res) {
       return res
         .status(404)
         .json({ success: false, message: "Employee not found" });
+
+    // an archived employee (left before the leave starts) can't be given leave
+    const goneBefore = await findEmployeesGoneBy(employeeIds, orgId, fromDate);
+    if (goneBefore.length > 0)
+      return res.status(409).json({
+        success: false,
+        message:
+          "One or more employees have left (archived) and can't be marked on leave.",
+      });
 
     const rows = employeeIds.map((employeeId) => ({
       organization_id: orgId,

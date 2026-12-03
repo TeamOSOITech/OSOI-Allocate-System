@@ -3079,7 +3079,7 @@ const Landing = () => {
                         <span>Better Allocation.</span>
                     </h1>
                     <p className="lp-hero-subtitle">
-                        OSOI Allocate assigns daily work to the right person, automatically.
+                        OSOI Allokate assigns daily work to the right person, automatically.
                         Managers set the rules — time of day, department, or task type — and the
                         system handles the rest.
                     </p>
@@ -3191,14 +3191,14 @@ const Landing = () => {
                     <div className="lp2-about">
                         <div>
                             <span className="lp-about-tag">
-                                <i className="ti ti-sparkles" /> What is Alookate
+                                <i className="ti ti-sparkles" /> What is Allookate
                             </span>
                             <h2 className="lp-section-title">
                                 Daily case work, handed out fairly and tracked end to end.
                             </h2>
                             <p>
-                                Alookate keeps track of your clients, the services you deliver, your
-                                people and every case that moves between them, then hands out
+                                Allookate keeps track of your clients, the services you deliver,
+                                your people and every case that moves between them, then hands out
                                 today's work to whoever is actually present. No spreadsheet, and no
                                 single person holding it all together.
                             </p>
@@ -3217,7 +3217,7 @@ const Landing = () => {
                             ))}
                         </div>
                     </div>
-                    <h2 className="lp-section-title">Where Alookate delivers results</h2>
+                    <h2 className="lp-section-title">Where Allookate delivers results</h2>
                     <p className="lp-section-subtitle" style={{ marginBottom: 28 }}>
                         Built for teams that move cases, not tickets, across every kind of service
                         floor.
@@ -3291,7 +3291,7 @@ const Landing = () => {
                         </div>
                         <div className="lp2-vs-badge">VS</div>
                         <div className="lp2-vs-card new">
-                            <h3>The same Monday, on Alookate</h3>
+                            <h3>The same Monday, on Allookate</h3>
                             <p className="lp2-vs-sub">What the system takes off your plate</p>
                             <ul className="lp2-vs-list">
                                 {NEW_WAY.map((p, i) => (

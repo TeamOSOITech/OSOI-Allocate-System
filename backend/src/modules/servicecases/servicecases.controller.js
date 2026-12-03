@@ -63,7 +63,10 @@ const {
   capacityUnitsFromMinutes,
 } = require("./fairness");
 // count-only work (no case number) is rolled over at day end like cases
-const { rolloverPendingCounts } = require("./caseRollover");
+const {
+  rolloverPendingCounts,
+  releaseWorkOfExitedEmployees,
+} = require("./caseRollover");
 const {
   getUnavailableEmployeeIds,
   filterAvailableEmployees,
@@ -2243,7 +2246,7 @@ async function allocateServiceCase(req, res) {
         return res.status(409).json({
           success: false,
           message:
-            "This employee is on leave today - cases can't be allocated to them.",
+            "This employee is on leave today or has left (archived) - cases can't be allocated to them.",
         });
       }
     }
@@ -4757,6 +4760,18 @@ async function rolloverAllOrgs() {
     }
   } catch (err) {
     console.error("rolloverPendingCounts failed:", err?.message || err);
+  }
+  // archived employees (Date of Exit passed): whatever they still hold goes
+  // back to the pool as well
+  try {
+    const x = await releaseWorkOfExitedEmployees(null);
+    if (x > 0) {
+      console.log(
+        `🔁 Rollover: ${x} case(s) of archived employees returned to the pool.`,
+      );
+    }
+  } catch (err) {
+    console.error("releaseWorkOfExitedEmployees failed:", err?.message || err);
   }
   return n;
 }

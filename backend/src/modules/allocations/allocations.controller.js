@@ -14,7 +14,10 @@
 const { sendError } = require("../../utils/response");
 const { hasPermission } = require("../../config/permissions");
 const allocationsService = require("./allocations.service");
-const { allEmployeesInOrg } = require("../../utils/orgGuards");
+const {
+  allEmployeesInOrg,
+  findEmployeesGoneBy,
+} = require("../../utils/orgGuards");
 
 // ------------------------------------------------------------
 // GET /api/allocations/history
@@ -464,6 +467,20 @@ async function manualAllocate(req, res) {
       });
     }
 
+    // Archived employees (left before this work date) can't be allocated to.
+    const goneManual = await findEmployeesGoneBy(
+      allocations.map((a) => a.employeeId),
+      req.user.organizationId,
+      dailyWork.work_date,
+    );
+    if (goneManual.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "One or more employees have left (archived) and can't be allocated work.",
+      });
+    }
+
     const alreadyAllocated =
       await allocationsService.fetchAllocatedSumForBatch(dailyWorkId);
     const newTotal = allocations.reduce((sum, a) => sum + a.qty, 0);
@@ -717,6 +734,20 @@ async function bulkUpsertAllocations(req, res) {
       return res.status(404).json({
         success: false,
         message: "One or more employees were not found in your organization.",
+      });
+    }
+
+    // Archived employees (left before this work date) can't be allocated to.
+    const goneBulk = await findEmployeesGoneBy(
+      rows.map((r) => r.employeeId),
+      req.user.organizationId,
+      dailyWork.work_date,
+    );
+    if (goneBulk.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "One or more employees have left (archived) and can't be allocated work.",
       });
     }
 

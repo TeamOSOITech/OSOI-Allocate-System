@@ -1,7 +1,8 @@
 // src/utils/availability.js
 //
 // Who can NOT get work on a given date: employees whose attendance is LEAVE /
-// ABSENT, plus employees inside an employee_leaves period. A status saved
+// ABSENT, plus employees inside an employee_leaves period, plus employees who
+// have already left (Date of Exit before that date = archived). A status saved
 // manually for the day wins over a leave period (same rule as
 // attendance.service.js). Lives in utils with its own queries so any
 // controller can use it without circular imports.
@@ -48,6 +49,25 @@ async function getUnavailableEmployeeIds(orgId, date) {
   } catch (err) {
     console.error(
       "getUnavailableEmployeeIds: leave periods:",
+      err?.message || err,
+    );
+  }
+
+  // Archived / exited employees (Date of Exit before `date`) can never get
+  // work or leave marks for that date. A missing column must not break
+  // allocation, so this is best-effort.
+  try {
+    const { data: gone, error: gErr } = await supabase
+      .from("user_master")
+      .select('"Auth User Id"')
+      .eq("organization_id", orgId)
+      .not("Date of Exit", "is", null)
+      .lt("Date of Exit", date);
+    if (gErr) throw gErr;
+    (gone || []).forEach((g) => out.add(String(g["Auth User Id"])));
+  } catch (err) {
+    console.error(
+      "getUnavailableEmployeeIds: exited employees:",
       err?.message || err,
     );
   }

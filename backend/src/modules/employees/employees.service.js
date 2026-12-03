@@ -8,6 +8,7 @@
 // ACTUAL primary key column: "Auth User Id" (uuid)
 
 const supabase = require("../../config/supabaseClient");
+const { isPastExitDate } = require("../../utils/exitDate");
 
 function mapRow(row) {
   const firstName = row["First Name"] ?? "";
@@ -33,7 +34,9 @@ function mapRow(row) {
     // (manpower-based), plus the location a Blue Collar employee is at.
     collarType: row.collar_type === "BLUE" ? "BLUE" : "WHITE",
     locationId: row.blue_location_id ?? null,
-    status: "Active",
+    // Archived = Date of Exit has passed. Inactive people keep all their
+    // previous records but no longer show up for allocation / leave marking.
+    status: isPastExitDate(row["Date of Exit"]) ? "Inactive" : "Active",
   };
 }
 

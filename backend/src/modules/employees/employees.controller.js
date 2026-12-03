@@ -12,6 +12,8 @@ const {
 const employeesService = require("./employees.service");
 const supabase = require("../../config/supabaseClient");
 const { invalidateAuthCacheForUser } = require("../../middlewares/auth");
+const { isActiveOn, todayInIst } = require("../../utils/exitDate");
+const { releaseCasesForEmployee } = require("../servicecases/caseRollover");
 
 // CHANGED: which roles may change another user's role at all, and which
 // roles each of them may ASSIGN. Mirrors ASSIGNABLE_ROLES in employees.tsx.
@@ -63,6 +65,18 @@ async function listEmployees(req, res) {
       ? collarParam
       : "WHITE";
     let employees = await employeesService.fetchAllEmployees(orgId, collar);
+
+    // ?activeOnly=1 (&asOf=YYYY-MM-DD) hides archived employees - used by the
+    // allocation and attendance / leave-marking pages so a person who has
+    // left never shows up there. Without it the full list is returned, so
+    // reports and history can still show previous records of ex-employees.
+    // asOf = the date being worked on (default today): someone is still
+    // listed up to and including their Date of Exit.
+    if (String(req.query.activeOnly || "") === "1") {
+      const asOfRaw = String(req.query.asOf || "");
+      const asOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfRaw) ? asOfRaw : todayInIst();
+      employees = employees.filter((e) => isActiveOn(e.exitDate, asOf));
+    }
 
     // Vertical Head only ever sees their OWN team's employees. Self is
     // always kept in the list even if their own Team field happens to be
@@ -174,8 +188,16 @@ async function updateEmployee(req, res) {
   if (body.joiningDate !== undefined)
     updatePayload["Date of Joining"] = body.joiningDate;
   // Date of Exit is edited here only (not on Add User). Empty -> null.
-  if (body.exitDate !== undefined)
+  // This is also how an employee is ARCHIVED (Inactive from the day after).
+  if (body.exitDate !== undefined) {
+    // nobody may archive their own account - they'd lock themselves out
+    if (body.exitDate && id === req.user.userId && !isActiveOn(body.exitDate)) {
+      return res.status(400).json({
+        error: "You can't set a past Date of Exit on your own account.",
+      });
+    }
     updatePayload["Date of Exit"] = body.exitDate || null;
+  }
   if (body.dateOfBirth !== undefined)
     updatePayload["Date of Birth"] = body.dateOfBirth;
   if (body.employeeCode !== undefined)
@@ -214,6 +236,23 @@ async function updateEmployee(req, res) {
     }
     // a role / team change must apply on their next request, not in 60s
     invalidateAuthCacheForUser(id);
+
+    // ARCHIVED (Date of Exit is today or earlier): every case / count they
+    // still hold goes straight back to the pool - no manual reassigning.
+    // (A future Date of Exit is handled by the periodic sweep once it passes.)
+    // Best effort: a failure here never undoes the archive.
+    if (body.exitDate && String(body.exitDate).slice(0, 10) <= todayInIst()) {
+      try {
+        const released = await releaseCasesForEmployee(orgId, id, "ALL");
+        if (released > 0) {
+          console.log(
+            `[archive] ${released} case(s) of ${id} returned to the pool`,
+          );
+        }
+      } catch (e) {
+        console.error("archive: releasing cases failed:", e?.message || e);
+      }
+    }
     res.json(updated);
   } catch (error) {
     console.error("Failed to update employee:", error);
@@ -226,9 +265,9 @@ async function deleteEmployee(req, res) {
   const orgId = req.user.organizationId;
 
   // requirePermission("employees.manage") on the route alone isn't
-  // enough — Process Lead also holds that permission, but delete is
-  // Super Admin / Ops Manager ONLY. See DELETABLE_TARGET_ROLES in
-  // src/config/permissions.js.
+  // enough — Ops Manager / Process Lead also hold that permission, but
+  // delete is Global Admin (Super Admin) ONLY. Everyone else archives
+  // (Date of Exit). See DELETABLE_TARGET_ROLES in src/config/permissions.js.
   let targetRole;
   try {
     targetRole = await employeesService.fetchTargetRole(id, orgId);
@@ -241,7 +280,8 @@ async function deleteEmployee(req, res) {
   }
   if (!canDeleteTargetRole(req.user.role, targetRole)) {
     return res.status(403).json({
-      error: "You don't have permission to delete this employee.",
+      error:
+        "Only a Global Admin can delete an employee. Use Archive (Date of Exit) instead.",
     });
   }
 
