@@ -38,6 +38,7 @@ const supabase = require("../../config/supabaseClient");
 const { authenticate } = require("../../middlewares/auth");
 const { authorize, requirePermission } = require("../../middlewares/rbac");
 const { isIsoDate } = require("../../utils/orgGuards");
+const { isActiveOn } = require("../../utils/exitDate");
 const { parseSpreadsheetRows } = require("../../utils/parseSpreadsheet");
 const employeesService = require("../employees/employees.service");
 const attendanceService = require("../attendance/attendance.service");
@@ -570,7 +571,11 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
       everyone.map((e) => [norm(e.email), e.name || e.email]),
     );
 
-    let blue = everyone.filter((e) => e.collarType === "BLUE");
+    // Archived people (Date of Exit before this date) are not listed for
+    // attendance / leave marking. Earlier dates still show them.
+    let blue = everyone.filter(
+      (e) => e.collarType === "BLUE" && isActiveOn(e.exitDate, date),
+    );
 
     // Vertical Head only sees their own team (same rule as /api/employees)
     if (req.user.role === "VERTICAL_HEAD") {
@@ -1076,19 +1081,22 @@ router.get("/allocations", authorize(...MANAGER_ROLES), async (req, res) => {
     );
     const locName = Object.fromEntries(locations.map((l) => [l.id, l.name]));
 
-    const people = visibleBluePeople(req, everyone).map((e) => ({
-      id: e.id,
-      name: e.name || e.email,
-      designation: clean(e.designation),
-      team: clean(e.team) || "Unassigned",
-      locationId: e.locationId || "",
-      locationName: e.locationId ? locName[e.locationId] || "" : "",
-      status: attById.get(e.id) || "PRESENT",
-      services: allowedServiceNames(rs.data, e.designation, e.locationId),
-      extraOptions: extraServiceOptions(rs.data, e.designation, e.locationId),
-      extras: allocById.get(e.id) || [],
-      done: doneById.get(e.id) || [],
-    }));
+    // archived people (left before this date) are not offered for allocation
+    const people = visibleBluePeople(req, everyone)
+      .filter((e) => isActiveOn(e.exitDate, date))
+      .map((e) => ({
+        id: e.id,
+        name: e.name || e.email,
+        designation: clean(e.designation),
+        team: clean(e.team) || "Unassigned",
+        locationId: e.locationId || "",
+        locationName: e.locationId ? locName[e.locationId] || "" : "",
+        status: attById.get(e.id) || "PRESENT",
+        services: allowedServiceNames(rs.data, e.designation, e.locationId),
+        extraOptions: extraServiceOptions(rs.data, e.designation, e.locationId),
+        extras: allocById.get(e.id) || [],
+        done: doneById.get(e.id) || [],
+      }));
 
     res.json({ success: true, data: { date, today, locations, people } });
   } catch (err) {
@@ -1129,8 +1137,11 @@ router.put(
           .eq("organization_id", orgId),
       ]);
       if (rs.error) throw rs.error;
+      // archived people (left before this date) can't be allocated
       const byId = new Map(
-        visibleBluePeople(req, everyone).map((e) => [e.id, e]),
+        visibleBluePeople(req, everyone)
+          .filter((e) => isActiveOn(e.exitDate, date))
+          .map((e) => [e.id, e]),
       );
 
       const nowIso = new Date().toISOString();

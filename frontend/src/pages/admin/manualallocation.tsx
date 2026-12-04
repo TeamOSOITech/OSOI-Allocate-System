@@ -570,14 +570,17 @@ export default function ManualAllocation() {
     useEffect(() => {
         (async () => {
             try {
-                const res = await authFetch(`${API_BASE}/api/employees`);
+                // activeOnly: archived (exited) employees don't show up in allocation
+                const res = await authFetch(
+                    `${API_BASE}/api/employees?activeOnly=1&asOf=${encodeURIComponent(date)}`
+                );
                 const json = await res.json();
                 if (res.ok) setEmployees(Array.isArray(json) ? json : json.data || []);
             } catch (err) {
                 console.error("Failed to load employees:", err);
             }
         })();
-    }, []);
+    }, [date]);
 
     // ---- load daily_work batches whenever the date changes ----
     const loadBatches = useCallback(async () => {

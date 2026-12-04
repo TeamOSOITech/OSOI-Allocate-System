@@ -20,4 +20,15 @@ function isPastExitDate(exitDate, today = todayInIst()) {
   return ymd < today;
 }
 
-module.exports = { isPastExitDate, todayInIst };
+// Was this employee still with the company on `ymd` (YYYY-MM-DD)?
+// Exit date = LAST working day, so they are still active ON that date and
+// inactive from the day after. Used so an archived employee stops appearing
+// in allocation / attendance for later dates but keeps all earlier records.
+function isActiveOn(exitDate, ymd = todayInIst()) {
+  if (!exitDate) return true;
+  const exit = String(exitDate).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(exit)) return true; // unparseable -> keep active
+  return exit >= ymd;
+}
+
+module.exports = { isPastExitDate, isActiveOn, todayInIst };

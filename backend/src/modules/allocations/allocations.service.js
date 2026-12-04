@@ -15,6 +15,7 @@
 // against (or see) another company's daily_work batch.
 
 const supabase = require("../../config/supabaseClient");
+const { findEmployeesGoneBy } = require("../../utils/orgGuards");
 
 // ------------------------------------------------------------
 // Shared helper: load a daily_work row, but ONLY if it belongs to the
@@ -211,7 +212,17 @@ async function fetchPresentEmployees(orgId, workDate) {
     .in("status", ["PRESENT", "HALF_DAY"])
     .order("employee_id", { ascending: true });
   if (error) throw error;
-  return data || [];
+  const rows = data || [];
+  // Archived employees (left before this date) never take part in allocation,
+  // even if an old attendance row still says PRESENT for them.
+  const gone = new Set(
+    await findEmployeesGoneBy(
+      rows.map((r) => r.employee_id),
+      orgId,
+      workDate,
+    ),
+  );
+  return gone.size ? rows.filter((r) => !gone.has(r.employee_id)) : rows;
 }
 
 async function fetchPastBatchIds(orgId, productId, beforeWorkDate) {

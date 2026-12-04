@@ -182,7 +182,10 @@ export default function Attendance() {
         setError(null);
         try {
             const [empRes, attRes] = await Promise.all([
-                authFetch(`${API_BASE}/api/employees`),
+                // activeOnly: archived (exited) employees can't be marked present / leave
+                authFetch(
+                    `${API_BASE}/api/employees?activeOnly=1&asOf=${encodeURIComponent(date)}`
+                ),
                 authFetch(`${API_BASE}/api/attendance?date=${date}`),
             ]);
             const empJson = await empRes.json();

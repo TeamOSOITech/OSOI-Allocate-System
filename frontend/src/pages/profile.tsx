@@ -3536,7 +3536,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                                     }}
                                 >
                                     <option value="daily">Daily</option>
-                                    <option value="monthly">Monthly</option>
+                                    <option value="monthly">This Month</option>
                                     <option value="lastMonth">Last Month</option>
                                 </select>
                             </div>

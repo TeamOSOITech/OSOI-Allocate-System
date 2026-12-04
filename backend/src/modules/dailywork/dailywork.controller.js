@@ -11,6 +11,7 @@ const { todayInTz } = require("../../utils/dates");
 
 const { sendError } = require("../../utils/response");
 const dailyWorkService = require("./dailywork.service");
+const { isActiveOn } = require("../../utils/exitDate");
 
 // ------------------------------------------------------------
 // GET /api/daily-work?date=YYYY-MM-DD
@@ -319,6 +320,8 @@ async function seedDummyCases(req, res) {
       const employeeRows = await dailyWorkService.fetchEmployeesForOrg(orgId);
 
       const attRows = employeeRows
+        // archived employees (Date of Exit before this day) aren't seeded
+        .filter((e) => isActiveOn(e["Date of Exit"], workDate))
         .map((e) => e["Auth User Id"])
         .filter(Boolean)
         .map((employeeId) => ({

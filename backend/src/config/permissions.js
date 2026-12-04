@@ -362,10 +362,9 @@ const EDITABLE_TARGET_ROLES = {
 };
 
 // Who can DELETE an employee record whose current role is `targetRole`.
-// Narrower than EDITABLE_TARGET_ROLES on purpose — Process Lead can edit
-// Vertical Head / Team Member records but has NO delete access at all,
-// per the org's requested flow ("delete ka option bas super admin and
-// ops manager ke pass hoga").
+// Narrower than EDITABLE_TARGET_ROLES on purpose — ONLY the Global Admin
+// (SUPER_ADMIN) can delete. Ops Manager / Process Lead can edit and archive
+// (Date of Exit) but have NO delete access.
 const DELETABLE_TARGET_ROLES = {
   [ROLES.SUPER_ADMIN]: [
     ROLES.TEAM_MEMBER,
@@ -375,12 +374,10 @@ const DELETABLE_TARGET_ROLES = {
     ROLES.AUDIT_MANAGER,
     ROLES.SUPER_ADMIN,
   ],
-  [ROLES.OPS_MANAGER]: [
-    ROLES.PROCESS_LEAD,
-    ROLES.VERTICAL_HEAD,
-    ROLES.TEAM_MEMBER,
-  ],
-  // PROCESS_LEAD intentionally omitted — no delete access for any target role.
+  // Only the Global Admin (SUPER_ADMIN) can permanently delete an employee.
+  // Every other role (Ops Manager, Process Lead, ...) archives instead:
+  // setting a Date of Exit makes the person inactive while keeping all of
+  // their previous records.
 };
 
 function canEditTargetRole(actorRole, targetRole) {

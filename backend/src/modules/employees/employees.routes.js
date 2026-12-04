@@ -21,9 +21,9 @@ router.use(authenticate);
 router.get("/", listEmployees);
 router.get("/:id", getEmployeeById);
 
-// Editing/removing employee master data is an Ops Manager / Super Admin
-// action ("change team assignments", "deactivate users") per the
-// approval flow doc.
+// Editing employee master data (incl. archiving via Date of Exit) is an Ops
+// Manager / Process Lead / Super Admin action. Permanent DELETE is further
+// restricted to the Global Admin inside the controller.
 router.put("/:id", requirePermission("employees.manage"), updateEmployee);
 router.patch("/:id", requirePermission("employees.manage"), updateEmployee);
 router.delete("/:id", requirePermission("employees.manage"), deleteEmployee);
