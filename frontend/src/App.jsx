@@ -61,6 +61,7 @@ const Subscription = lazy(() => import("./pages/subscription"));
 const Approvals = lazy(() => import("./pages/admin/approvals"));
 // NEW: Blue Collar (manpower-based) mode pages.
 const BlueTeamView = lazy(() => import("./pages/blue/teamview"));
+const BlueDailyReport = lazy(() => import("./pages/blue/dailyreport"));
 const BlueLocations = lazy(() => import("./pages/blue/locations"));
 const BlueSubmitWork = lazy(() => import("./pages/blue/submitwork"));
 const BlueAllocate = lazy(() => import("./pages/blue/allocate"));
@@ -463,6 +464,16 @@ function App() {
                                     <PrivateRoute requiredRole={ADMIN_AND_VERTICAL_HEAD_ROLES}>
                                         <AppLayout onLogout={handleLogout}>
                                             <BlueTeamView />
+                                        </AppLayout>
+                                    </PrivateRoute>
+                                }
+                            />
+                            <Route
+                                path="/blue/daily-report"
+                                element={
+                                    <PrivateRoute requiredRole={ADMIN_AND_VERTICAL_HEAD_ROLES}>
+                                        <AppLayout onLogout={handleLogout}>
+                                            <BlueDailyReport />
                                         </AppLayout>
                                     </PrivateRoute>
                                 }
