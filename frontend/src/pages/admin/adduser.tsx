@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { authFetch } from "../../utils/authFetch";
 import { useRoleLabels } from "../../context/roleLabelsContext";
 import { getCurrentUser } from "../../utils/auth";
+import { canBeReportingManager } from "../../utils/reportingHierarchy";
 import type { CSSProperties } from "react";
 import * as XLSX from "xlsx";
 import { useNavigate } from "react-router-dom";
@@ -365,7 +366,12 @@ export default function AddUser() {
         "Teams",
         "role",
     ];
-    const isRequired = (field: keyof typeof formData) => REQUIRED_FIELDS.includes(field);
+    // Global Admin is the top of the hierarchy - nobody is senior to them,
+    // so Reporting Manager is not required for that role.
+    const isRequired = (field: keyof typeof formData) =>
+        field === "reportingManager" && formData.role === "SUPER_ADMIN"
+            ? false
+            : REQUIRED_FIELDS.includes(field);
     const labelStyle = (field: keyof typeof formData) => ({
         ...styles.label,
         ...(isRequired(field) ? styles.labelRequired : {}),
@@ -572,19 +578,44 @@ export default function AddUser() {
     }, [isBlue]);
 
     // Final dropdown list: real managers first, then custom ones, de-duplicated
-    // by email (case-insensitive) and sorted by name. Derived from both
-    // sources, so the order the two requests finish in no longer matters.
+    // by email (case-insensitive) and sorted by name.
+    //
+    // ROLE RULE: only people STRICTLY senior to the role being added are
+    // shown (Team Member < Vertical Head < Process Lead < Ops Manager <
+    // Audit Manager < Global Admin). E.g. adding an Ops Manager -> only
+    // Audit Manager / Global Admin appear; Ops Managers (same role) and
+    // anyone below never do. Until a role is picked the list stays empty.
+    // Custom "+" entries have no role, so they are shown only while they
+    // are the currently selected value.
     const reportingManagerOptions = useMemo(() => {
         const seen = new Set<string>();
         const out: ManagerOption[] = [];
         for (const m of [...managerUsers, ...customManagers]) {
             const key = (m.email || "").trim().toLowerCase();
             if (!key || seen.has(key)) continue;
+            if (m.role) {
+                if (!canBeReportingManager(m.role, formData.role)) continue;
+            } else if (key !== (formData.reportingManager || "").trim().toLowerCase()) {
+                continue;
+            }
             seen.add(key);
             out.push(m);
         }
         return out.sort((x, y) => (x.name || x.email).localeCompare(y.name || y.email));
-    }, [managerUsers, customManagers]);
+    }, [managerUsers, customManagers, formData.role, formData.reportingManager]);
+
+    // If the role is changed after a manager was already picked and that
+    // manager is no longer senior enough, clear the selection.
+    useEffect(() => {
+        if (!formData.reportingManager) return;
+        const picked = managerUsers.find(
+            (m) => (m.email || "").toLowerCase() === formData.reportingManager.trim().toLowerCase()
+        );
+        if (picked && !canBeReportingManager(picked.role, formData.role)) {
+            setFormData((prev) => ({ ...prev, reportingManager: "" }));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [formData.role, managerUsers]);
 
     // Generic "save this new dropdown option to the backend" call. Adjust
     // the URL/body shape to match your actual backend route — this is a
@@ -978,7 +1009,7 @@ export default function AddUser() {
     };
 
     const validateRequired = () => {
-        const missing = REQUIRED_FIELDS.filter((field) => !formData[field]);
+        const missing = REQUIRED_FIELDS.filter((field) => isRequired(field) && !formData[field]);
         return missing;
     };
 
@@ -1485,7 +1516,8 @@ export default function AddUser() {
                                             label now makes that expectation explicit instead
                                             of implying a free-text name is fine. */}
                                         <label style={labelStyle("reportingManager")}>
-                                            Reporting Manager Email *
+                                            Reporting Manager Email
+                                            {formData.role === "SUPER_ADMIN" ? "" : " *"}
                                         </label>
                                         <select
                                             style={inputStyle("reportingManager")}
@@ -1498,9 +1530,11 @@ export default function AddUser() {
                                             }
                                         >
                                             <option value="">
-                                                {reportingManagerOptions.length === 0
-                                                    ? "No managers found"
-                                                    : "Select Manager"}
+                                                {!formData.role
+                                                    ? "Select Role first"
+                                                    : reportingManagerOptions.length === 0
+                                                      ? "No senior manager available"
+                                                      : "Select Manager"}
                                             </option>
                                             {reportingManagerOptions.map((pl) => (
                                                 <option key={pl.id} value={pl.email}>
