@@ -1,6 +1,6 @@
 // src/components/collartoggle.tsx
 //
-// Service Team (white collar) / Manpower Team (blue collar) switch, shown on
+// Service Team (white collar) / Agent Team (blue collar) switch, shown on
 // the Home page and on the Add User page.
 // Team Members (locked to one mode) just get a read-only badge.
 
@@ -11,7 +11,7 @@ import { fontFamily, fontSize, fontWeight, radius } from "../styles/theme";
 // localStorage, API) - only the text shown on screen is renamed.
 export const COLLAR_LABELS = {
     WHITE: "Service Team",
-    BLUE: "Manpower Team",
+    BLUE: "Agent Team",
 } as const;
 
 export default function CollarToggle({

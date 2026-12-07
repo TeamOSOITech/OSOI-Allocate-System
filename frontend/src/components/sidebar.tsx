@@ -52,6 +52,13 @@ const menuItems: MenuItem[] = [
         roles: ADMIN_AND_VERTICAL_HEAD,
         mode: "BLUE",
     },
+    {
+        label: "Daily Report",
+        icon: "ti ti-report-analytics",
+        path: "/blue/daily-report",
+        roles: ADMIN_AND_VERTICAL_HEAD,
+        mode: "BLUE",
+    },
     // /dashboard route is gated to ADMIN_TIER_ROLES in App.jsx, so this
     // link uses the same role list to avoid showing it to someone who'd
     // just hit a 403 clicking through.
@@ -227,6 +234,7 @@ const pathToLabel: Record<string, string> = {
     "/client-sharing": "Client Sharing",
     "/shared-with-me": "Shared with me",
     "/blue/team-view": "Team View",
+    "/blue/daily-report": "Daily Report",
     "/blue/allocate": "Allocate Work",
     "/blue/locations": "Services",
     "/blue/submit": "Submit Work",

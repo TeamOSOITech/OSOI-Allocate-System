@@ -16,7 +16,7 @@ import type { ThemeName } from "../context/themecontext";
 import { useOrgSettings, saveCaseNumberRequired } from "../context/orgsettings";
 import { fontFamily } from "../styles/theme";
 import { useCollarMode } from "../context/collarmode";
-import CollarToggle from "./collartoggle";
+import CollarToggle, { COLLAR_LABELS } from "./collartoggle";
 import TwoFactorSetup from "./mfasetupcard";
 import { authFetch } from "../utils/authFetch";
 import { getCurrentUser } from "../utils/auth";
@@ -583,15 +583,18 @@ export default function SettingsModal({
                             <>
                                 <h4 style={s.h2}>Work mode</h4>
                                 <p style={s.sub}>
-                                    Switch between <b>White Collar</b> (service-based work) and{" "}
-                                    <b>Blue Collar</b> (manpower-based work). The menu, Add User and
-                                    Employee Preview then show only that mode's people and pages.
+                                    Switch between <b>{COLLAR_LABELS.WHITE}</b> (service-based work)
+                                    and <b>{COLLAR_LABELS.BLUE}</b> (agent-based work). The menu,
+                                    Add User and Employee Preview then show only that mode's people
+                                    and pages.
                                 </p>
                                 <div style={s.card}>
                                     <div style={{ minWidth: 0 }}>
                                         <div style={{ fontWeight: 600, fontSize: 14 }}>
                                             Current mode:{" "}
-                                            {collarMode === "BLUE" ? "Blue Collar" : "White Collar"}
+                                            {collarMode === "BLUE"
+                                                ? COLLAR_LABELS.BLUE
+                                                : COLLAR_LABELS.WHITE}
                                         </div>
                                         <div
                                             style={{

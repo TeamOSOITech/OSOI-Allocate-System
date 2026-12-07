@@ -20,6 +20,7 @@
 //   GET    /my-services                    the logged-in employee's tick-list
 //   POST   /submissions                    employee submits ticked services
 //   GET    /submissions?date=              admin view of submissions
+//   GET    /daily-report?date=&locationId= manager: agent-wise due / done / pending
 //   GET    /allocations?date=              manager: who is allocated which services
 //   PUT    /allocations                    manager: save a day's allocation
 //   GET    /my-allocations                 a person's allocated work (Profile)
@@ -1042,6 +1043,180 @@ function visibleBluePeople(req, everyone) {
   }
   return blue;
 }
+
+// Reads every page of a query (PostgREST returns at most 1000 rows at a time).
+async function fetchAllPages(makeQuery) {
+  const PAGE = 1000;
+  const out = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await makeQuery().range(from, from + PAGE - 1);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
+}
+
+// GET /daily-report?date=YYYY-MM-DD&locationId=
+// Agent-wise report for managers: who was present, how many services were due
+// for each person, how many they ticked as done. Uses the same rule as the
+// agent's own Submit Work page (role + location services, plus any extra duty
+// given for that date) so the numbers always match what the agent saw.
+router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
+  try {
+    const orgId = req.user.organizationId;
+    const date = isIsoDate(req.query.date) ? req.query.date : todayYmdInAppTz();
+    const locationFilter = clean(req.query.locationId);
+
+    const [everyone, locations, attendance, roleRows, subRows] =
+      await Promise.all([
+        employeesService.fetchAllEmployees(orgId, "ALL"),
+        fetchLocations(orgId),
+        attendanceService.fetchAttendanceForDate(orgId, date),
+        fetchAllPages(() =>
+          supabase
+            .from("blue_role_services")
+            .select("location_id, role_name, service_name")
+            .eq("organization_id", orgId)
+            .order("id", { ascending: true }),
+        ),
+        fetchAllPages(() =>
+          supabase
+            .from("blue_submissions")
+            .select("employee_id, services")
+            .eq("organization_id", orgId)
+            .eq("work_date", date)
+            .order("employee_id", { ascending: true }),
+        ),
+      ]);
+
+    // extra duties for that date (table may not exist yet -> no extras)
+    let allocRows = [];
+    try {
+      allocRows = await fetchAllPages(() =>
+        supabase
+          .from("blue_allocations")
+          .select("employee_id, services")
+          .eq("organization_id", orgId)
+          .eq("work_date", date)
+          .order("employee_id", { ascending: true }),
+      );
+    } catch (e) {
+      console.error(
+        "[bluecollar] daily-report extras skipped:",
+        e?.message || e,
+      );
+    }
+
+    const attById = new Map(attendance.map((a) => [a.employee_id, a.status]));
+    const subById = new Map(
+      subRows.map((r) => [
+        r.employee_id,
+        new Set((r.services || []).map(norm)),
+      ]),
+    );
+    const extraById = new Map(
+      allocRows.map((r) => [
+        r.employee_id,
+        Array.isArray(r.services) ? r.services : [],
+      ]),
+    );
+    const locName = Object.fromEntries(locations.map((l) => [l.id, l.name]));
+
+    // role (lower-case) -> that role's service rows
+    const rowsByRole = new Map();
+    roleRows.forEach((r) => {
+      const k = norm(r.role_name);
+      if (!rowsByRole.has(k)) rowsByRole.set(k, []);
+      rowsByRole.get(k).push(r);
+    });
+
+    const people = visibleBluePeople(req, everyone)
+      .filter((e) => isActiveOn(e.exitDate, date))
+      .filter((e) => !locationFilter || e.locationId === locationFilter);
+
+    const rows = people.map((e) => {
+      // services of the person's own role (at their location, if they have one)
+      const due = new Map();
+      (rowsByRole.get(norm(e.designation)) || []).forEach((r) => {
+        if (e.locationId && r.location_id !== e.locationId) return;
+        const key = norm(r.service_name);
+        if (!due.has(key)) due.set(key, r.service_name);
+      });
+      // + extra duties a manager gave for this date
+      (extraById.get(e.id) || []).forEach((name) => {
+        const key = norm(name);
+        if (due.has(key)) return;
+        const hit = roleRows.find(
+          (r) =>
+            norm(r.service_name) === key &&
+            (!e.locationId || r.location_id === e.locationId),
+        );
+        if (hit) due.set(key, hit.service_name);
+      });
+
+      const status = attById.get(e.id) || "PRESENT";
+      const away = status === "LEAVE" || status === "ABSENT";
+      const submitted = subById.get(e.id) || new Set();
+      const dueNames = [...due.values()];
+      const doneServices = away
+        ? []
+        : dueNames.filter((n) => submitted.has(norm(n)));
+      const pendingServices = away
+        ? []
+        : dueNames.filter((n) => !submitted.has(norm(n)));
+      const dueCount = away ? 0 : dueNames.length;
+
+      return {
+        id: e.id,
+        name: e.name || e.email,
+        role: clean(e.designation),
+        team: clean(e.team) || "Unassigned",
+        locationId: e.locationId || "",
+        locationName: e.locationId ? locName[e.locationId] || "" : "",
+        status,
+        due: dueCount,
+        done: doneServices.length,
+        pending: pendingServices.length,
+        percent: dueCount
+          ? Math.round((doneServices.length / dueCount) * 100)
+          : null,
+        // services of an absent / on-leave person nobody is covering by default
+        uncovered: away ? dueNames.length : 0,
+        doneServices,
+        pendingServices,
+      };
+    });
+
+    const sum = (k) => rows.reduce((t, r) => t + r[k], 0);
+    const due = sum("due");
+    const done = sum("done");
+    const away = rows.filter(
+      (r) => r.status === "LEAVE" || r.status === "ABSENT",
+    ).length;
+
+    res.json({
+      success: true,
+      data: {
+        date,
+        locations,
+        summary: {
+          agents: rows.length,
+          present: rows.length - away,
+          away,
+          due,
+          done,
+          pending: sum("pending"),
+          percent: due ? Math.round((done / due) * 100) : null,
+          uncovered: sum("uncovered"),
+        },
+        rows,
+      },
+    });
+  } catch (err) {
+    fail(res, err, 500, "Failed to load daily report.");
+  }
+});
 
 router.get("/allocations", authorize(...MANAGER_ROLES), async (req, res) => {
   try {
