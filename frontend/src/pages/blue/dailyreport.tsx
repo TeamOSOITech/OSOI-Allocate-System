@@ -15,6 +15,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { authFetch } from "../../utils/authFetch";
 import { fontSize, fontWeight, radius } from "../../styles/theme";
 import { ui, STATUS_META, useIsMobileBlue } from "./ui";
+import { ImageGallery, type SavedImage } from "./workimages";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 
@@ -40,6 +41,7 @@ type Row = {
     uncovered: number;
     doneServices: string[];
     pendingServices: string[];
+    images?: SavedImage[];
 };
 type Report = {
     date: string;
@@ -53,6 +55,7 @@ type Report = {
         pending: number;
         percent: number | null;
         uncovered: number;
+        photos?: number;
     };
     rows: Row[];
 };
@@ -145,7 +148,7 @@ const chip = (bg: string, fg: string): CSSProperties => ({
 });
 
 const COLS =
-    "minmax(190px,2.2fr) minmax(100px,1fr) minmax(90px,1fr) 110px 76px 76px 92px minmax(150px,1.6fr)";
+    "minmax(190px,2.2fr) minmax(100px,1fr) minmax(90px,1fr) 110px 76px 76px 92px 124px minmax(150px,1.6fr)";
 
 // ---- decorative background (soft waves, like the design) ----
 function Waves() {
@@ -372,6 +375,7 @@ export default function BlueDailyReport() {
             "Done",
             "Pending",
             "Completion %",
+            "Photos",
         ];
         const body = rows.map((r) =>
             [
@@ -384,6 +388,7 @@ export default function BlueDailyReport() {
                 r.done,
                 r.pending,
                 r.percent === null ? "" : r.percent,
+                r.images?.length ?? 0,
             ]
                 .map(esc)
                 .join(",")
@@ -579,6 +584,21 @@ export default function BlueDailyReport() {
                     )}
                 </>
             )}
+            {(r.images?.length ?? 0) > 0 && (
+                <div>
+                    <div
+                        style={{
+                            fontSize: fontSize.xs,
+                            fontWeight: fontWeight.semibold,
+                            color: ACCENT,
+                            marginBottom: 4,
+                        }}
+                    >
+                        <i className="ti ti-photo" aria-hidden="true" /> Photos ({r.images!.length})
+                    </div>
+                    <ImageGallery images={r.images!} />
+                </div>
+            )}
         </div>
     );
 
@@ -652,6 +672,14 @@ export default function BlueDailyReport() {
                         }}
                     >
                         {r.name}
+                        {(r.images?.length ?? 0) > 0 && (
+                            <span
+                                title={`${r.images!.length} photo(s) attached`}
+                                style={{ marginLeft: 8, fontSize: fontSize.xs, color: ACCENT }}
+                            >
+                                <i className="ti ti-photo" aria-hidden="true" /> {r.images!.length}
+                            </span>
+                        )}
                     </div>
                     <div
                         style={{
@@ -669,6 +697,45 @@ export default function BlueDailyReport() {
         );
     };
 
+    // first few photos as small thumbnails right in the table row
+    const photoStrip = (r: Row) => {
+        const imgs = r.images || [];
+        if (imgs.length === 0)
+            return <span style={{ fontSize: fontSize.sm, color: "#9CA3AF" }}>-</span>;
+        const shown = imgs.slice(0, 3);
+        const more = imgs.length - shown.length;
+        return (
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                {shown.map((im) => (
+                    <img
+                        key={im.path}
+                        src={im.url}
+                        alt="Work photo"
+                        loading="lazy"
+                        style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 8,
+                            objectFit: "cover",
+                            border: `1px solid ${LINE}`,
+                        }}
+                    />
+                ))}
+                {more > 0 && (
+                    <span
+                        style={{
+                            fontSize: fontSize.xs,
+                            fontWeight: fontWeight.semibold,
+                            color: ACCENT,
+                        }}
+                    >
+                        +{more}
+                    </span>
+                )}
+            </div>
+        );
+    };
+
     const statusPill = (r: Row) => {
         const m = STATUS_META[r.status] || { label: r.status, bg: "#F3F4F6", fg: "#4B5563" };
         return <span style={ui.pill(m.bg, m.fg)}>{m.label}</span>;
@@ -682,10 +749,19 @@ export default function BlueDailyReport() {
     });
 
     return (
-        <div style={isMobile ? ui.pageMobile : ui.page}>
+        <div
+            style={{
+                ...(isMobile ? ui.pageMobile : ui.page),
+                display: "flex",
+                flexDirection: "column",
+                minHeight: "100%",
+                boxSizing: "border-box",
+            }}
+        >
             <div
                 style={{
                     position: "relative",
+                    flex: 1,
                     overflow: "hidden",
                     borderRadius: 22,
                     background: "linear-gradient(135deg,#EAF1FF 0%,#F3F7FF 45%,#E4ECFF 100%)",
@@ -729,10 +805,11 @@ export default function BlueDailyReport() {
                             {!isMobile && (
                                 <div style={{ width: 1, height: 46, background: "#C9D6F2" }} />
                             )}
-                            <div style={{ minWidth: 0 }}>
+                            <div style={{ minWidth: 0, textAlign: "left" }}>
                                 <h2
                                     style={{
                                         margin: 0,
+                                        textAlign: "left",
                                         fontSize: isMobile ? fontSize["3xl"] : fontSize["5xl"],
                                         fontWeight: fontWeight.bold,
                                         color: NAVY,
@@ -906,6 +983,16 @@ export default function BlueDailyReport() {
                             valueColor: (sm?.pending ?? 0) > 0 ? AMBER : NAVY,
                         })}
                         {statCard({
+                            label: "Photos",
+                            value: sm?.photos ?? 0,
+                            hint: "attached by agents",
+                            icon: "ti ti-photo",
+                            bg: "linear-gradient(135deg,#FFEEF6,#FFDDEC)",
+                            border: "#FBC6DE",
+                            iconBg: "linear-gradient(135deg,#F9A8D4,#EC4899)",
+                            labelColor: "#BE185D",
+                        })}
+                        {statCard({
                             label: "Completion",
                             value: sm?.percent == null ? "-" : `${sm.percent}%`,
                             hint: "done / due",
@@ -960,6 +1047,7 @@ export default function BlueDailyReport() {
                                 {headCell("ti ti-calendar-check", "#4F6EF7", "Due", true)}
                                 {headCell("ti ti-circle-check", "#06B6D4", "Done", true)}
                                 {headCell("ti ti-clock", "#3B82F6", "Pending", true)}
+                                {headCell("ti ti-photo", "#EC4899", "Photos")}
                                 {headCell("ti ti-trophy", "#4F46E5", "Completion")}
                             </div>
                         )}
@@ -1085,6 +1173,7 @@ export default function BlueDailyReport() {
                                                 <span style={num(r.pending, AMBER)}>
                                                     {r.pending}
                                                 </span>
+                                                {photoStrip(r)}
                                                 {bar(r)}
                                             </div>
                                         )}

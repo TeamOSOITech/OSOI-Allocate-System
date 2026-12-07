@@ -19,12 +19,16 @@
 //   PATCH  /employees/:id/assign           move a person to another team / location
 //   GET    /my-services                    the logged-in employee's tick-list
 //   POST   /submissions                    employee submits ticked services
+//   POST   /submissions/images             attach photos to today's submission (multipart "images")
+//   DELETE /submissions/images             remove one of today's photos  body: { path }
 //   GET    /submissions?date=              admin view of submissions
 //   GET    /daily-report?date=&locationId= manager: agent-wise due / done / pending
 //   GET    /allocations?date=              manager: who is allocated which services
 //   PUT    /allocations                    manager: save a day's allocation
 //   GET    /my-allocations                 a person's allocated work (Profile)
 //
+// Photos: blue_submissions.image_paths (see backend/sql/blue_submission_images.sql),
+// files stored in the private Supabase Storage bucket "blue-work-images".
 // Allocation table: blue_allocations (see blue_allocations.sql).
 // Optional service time: column blue_role_services.service_time (text), e.g.
 //   alter table public.blue_role_services add column if not exists service_time text;
@@ -63,6 +67,87 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+/* ------------------------------------------------------------------ */
+/*  Work photos (Supabase Storage, private bucket)                     */
+/* ------------------------------------------------------------------ */
+
+const IMAGE_BUCKET = process.env.BLUE_IMAGES_BUCKET || "blue-work-images";
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES_PER_DAY = 5;
+const SIGNED_URL_SECONDS = 60 * 60;
+
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_IMAGE_BYTES, files: MAX_IMAGES_PER_DAY },
+  fileFilter: (req, file, cb) => {
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.mimetype || "")) {
+      return cb(new Error("Only JPG, PNG or WEBP photos are allowed."));
+    }
+    cb(null, true);
+  },
+});
+
+// Trust the file's real bytes, not the name / mimetype the browser sent.
+function sniffImage(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+    return { ext: "jpg", mime: "image/jpeg" };
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+    return { ext: "png", mime: "image/png" };
+  if (
+    buf.toString("ascii", 0, 4) === "RIFF" &&
+    buf.toString("ascii", 8, 12) === "WEBP"
+  )
+    return { ext: "webp", mime: "image/webp" };
+  return null;
+}
+
+let bucketReady = null;
+function ensureImageBucket() {
+  if (!bucketReady) {
+    bucketReady = (async () => {
+      const { error } = await supabase.storage.createBucket(IMAGE_BUCKET, {
+        public: false,
+        fileSizeLimit: MAX_IMAGE_BYTES,
+        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+      });
+      if (error && !/already exists|duplicate/i.test(error.message || "")) {
+        bucketReady = null; // try again next time
+        throw error;
+      }
+    })();
+  }
+  return bucketReady;
+}
+
+const cleanPaths = (v) =>
+  Array.isArray(v) ? v.filter((x) => typeof x === "string" && x) : [];
+
+// paths -> [{ path, url }] with short-lived signed links (bucket is private)
+async function signImagePaths(paths) {
+  const list = [...new Set(paths)];
+  const urlByPath = new Map();
+  for (let i = 0; i < list.length; i += 100) {
+    const chunk = list.slice(i, i + 100);
+    const { data, error } = await supabase.storage
+      .from(IMAGE_BUCKET)
+      .createSignedUrls(chunk, SIGNED_URL_SECONDS);
+    if (error) {
+      console.error("[bluecollar] sign images:", error.message || error);
+      continue;
+    }
+    (data || []).forEach((d) => {
+      if (d?.path && d.signedUrl) urlByPath.set(d.path, d.signedUrl);
+    });
+  }
+  return urlByPath;
+}
+
+const withUrls = (paths, urlByPath) =>
+  cleanPaths(paths)
+    .filter((p) => urlByPath.has(p))
+    .map((p) => ({ path: p, url: urlByPath.get(p) }));
 
 router.use(authenticate);
 router.use((req, res, next) => {
@@ -837,15 +922,17 @@ router.get("/my-services", async (req, res) => {
     let submitted = null;
     const { data: sub } = await supabase
       .from("blue_submissions")
-      .select("services, note, updated_at")
+      .select("services, note, updated_at, image_paths")
       .eq("employee_id", req.user.userId)
       .eq("work_date", today)
       .limit(1);
     if (sub?.[0]) {
+      const urls = await signImagePaths(cleanPaths(sub[0].image_paths));
       submitted = {
         services: sub[0].services || [],
         note: sub[0].note || "",
         updatedAt: sub[0].updated_at,
+        images: withUrls(sub[0].image_paths, urls),
       };
     }
 
@@ -905,6 +992,135 @@ router.post("/submissions", async (req, res) => {
   }
 });
 
+// POST /submissions/images  (multipart, field "images", up to 5 photos / day)
+// Photos belong to today's submission, so services must be submitted first.
+router.post("/submissions/images", (req, res) => {
+  imageUpload.array("images", MAX_IMAGES_PER_DAY)(req, res, async (err) => {
+    if (err) {
+      const msg =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "Each photo must be under 5 MB."
+          : err.code === "LIMIT_UNEXPECTED_FILE" ||
+              err.code === "LIMIT_FILE_COUNT"
+            ? `You can add at most ${MAX_IMAGES_PER_DAY} photos.`
+            : err.message || "Upload failed.";
+      return res.status(400).json({ success: false, message: msg });
+    }
+    const uploaded = [];
+    try {
+      const orgId = req.user.organizationId;
+      const today = todayYmdInAppTz();
+      const files = req.files || [];
+      if (files.length === 0) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Choose at least one photo." });
+      }
+
+      const { data: rows, error: selErr } = await supabase
+        .from("blue_submissions")
+        .select("image_paths")
+        .eq("employee_id", req.user.userId)
+        .eq("work_date", today)
+        .limit(1);
+      if (selErr) throw selErr;
+      if (!rows?.[0]) {
+        return res.status(400).json({
+          success: false,
+          message: "Submit your services first, then add photos.",
+        });
+      }
+      const existing = cleanPaths(rows[0].image_paths);
+      if (existing.length + files.length > MAX_IMAGES_PER_DAY) {
+        return res.status(400).json({
+          success: false,
+          message: `You can add at most ${MAX_IMAGES_PER_DAY} photos per day (${existing.length} already added).`,
+        });
+      }
+
+      await ensureImageBucket();
+      for (const f of files) {
+        const kind = sniffImage(f.buffer);
+        if (!kind) {
+          throw Object.assign(new Error("bad image"), {
+            userMessage:
+              "One of the files is not a valid JPG, PNG or WEBP photo.",
+          });
+        }
+        const path = `${orgId}/${req.user.userId}/${today}/${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 8)}.${kind.ext}`;
+        const { error: upErr } = await supabase.storage
+          .from(IMAGE_BUCKET)
+          .upload(path, f.buffer, { contentType: kind.mime, upsert: false });
+        if (upErr) throw upErr;
+        uploaded.push(path);
+      }
+
+      const next = [...existing, ...uploaded];
+      const { error: updErr } = await supabase
+        .from("blue_submissions")
+        .update({ image_paths: next, updated_at: new Date().toISOString() })
+        .eq("employee_id", req.user.userId)
+        .eq("work_date", today);
+      if (updErr) throw updErr;
+
+      const urls = await signImagePaths(next);
+      res
+        .status(201)
+        .json({ success: true, data: { images: withUrls(next, urls) } });
+    } catch (e) {
+      // do not leave files behind that no row points to
+      if (uploaded.length) {
+        await supabase.storage
+          .from(IMAGE_BUCKET)
+          .remove(uploaded)
+          .catch(() => {});
+      }
+      if (e?.userMessage) {
+        return res.status(400).json({ success: false, message: e.userMessage });
+      }
+      fail(res, e, 500, "Failed to upload photos.");
+    }
+  });
+});
+
+// DELETE /submissions/images  body: { path }  (only your own, today's photos)
+router.delete("/submissions/images", async (req, res) => {
+  try {
+    const today = todayYmdInAppTz();
+    const path = clean(req.body?.path);
+    const { data: rows, error } = await supabase
+      .from("blue_submissions")
+      .select("image_paths")
+      .eq("employee_id", req.user.userId)
+      .eq("work_date", today)
+      .limit(1);
+    if (error) throw error;
+    const existing = cleanPaths(rows?.[0]?.image_paths);
+    if (!path || !existing.includes(path)) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Photo not found." });
+    }
+    const next = existing.filter((p) => p !== path);
+    const { error: updErr } = await supabase
+      .from("blue_submissions")
+      .update({ image_paths: next, updated_at: new Date().toISOString() })
+      .eq("employee_id", req.user.userId)
+      .eq("work_date", today);
+    if (updErr) throw updErr;
+    await supabase.storage
+      .from(IMAGE_BUCKET)
+      .remove([path])
+      .catch(() => {});
+    const urls = await signImagePaths(next);
+    res.json({ success: true, data: { images: withUrls(next, urls) } });
+  } catch (err) {
+    fail(res, err, 500, "Failed to remove photo.");
+  }
+});
+
 // A person's own submission history (last N days). A manager may pass
 // ?employeeId= to see someone else's (used by the Profile page).
 router.get("/my-submissions", async (req, res) => {
@@ -931,7 +1147,7 @@ router.get("/my-submissions", async (req, res) => {
     const [{ data, error }, info] = await Promise.all([
       supabase
         .from("blue_submissions")
-        .select("work_date, services, note, updated_at")
+        .select("work_date, services, note, updated_at, image_paths")
         .eq("organization_id", orgId)
         .eq("employee_id", targetId)
         .gte("work_date", from)
@@ -939,6 +1155,9 @@ router.get("/my-submissions", async (req, res) => {
       servicesForEmployee(orgId, targetId),
     ]);
     if (error) throw error;
+    const urls = await signImagePaths(
+      (data || []).flatMap((r) => cleanPaths(r.image_paths)),
+    );
     res.json({
       success: true,
       data: {
@@ -949,6 +1168,7 @@ router.get("/my-submissions", async (req, res) => {
           services: r.services || [],
           note: r.note || "",
           updatedAt: r.updated_at,
+          images: withUrls(r.image_paths, urls),
         })),
       },
     });
@@ -964,13 +1184,18 @@ router.get("/submissions", authorize(...MANAGER_ROLES), async (req, res) => {
     const [{ data, error }, people] = await Promise.all([
       supabase
         .from("blue_submissions")
-        .select("employee_id, location_id, services, note, updated_at")
+        .select(
+          "employee_id, location_id, services, note, updated_at, image_paths",
+        )
         .eq("organization_id", orgId)
         .eq("work_date", date),
       employeesService.fetchAllEmployees(orgId, "BLUE"),
     ]);
     if (error) throw error;
     const nameById = Object.fromEntries(people.map((p) => [p.id, p.name]));
+    const urls = await signImagePaths(
+      (data || []).flatMap((s) => cleanPaths(s.image_paths)),
+    );
     res.json({
       success: true,
       data: (data || []).map((s) => ({
@@ -979,6 +1204,7 @@ router.get("/submissions", authorize(...MANAGER_ROLES), async (req, res) => {
         services: s.services || [],
         note: s.note || "",
         updatedAt: s.updated_at,
+        images: withUrls(s.image_paths, urls),
       })),
     });
   } catch (err) {
@@ -1083,7 +1309,7 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
         fetchAllPages(() =>
           supabase
             .from("blue_submissions")
-            .select("employee_id, services")
+            .select("employee_id, services, image_paths")
             .eq("organization_id", orgId)
             .eq("work_date", date)
             .order("employee_id", { ascending: true }),
@@ -1114,6 +1340,13 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
         r.employee_id,
         new Set((r.services || []).map(norm)),
       ]),
+    );
+    // today's photos per agent -> short-lived signed links for the report
+    const photoPathsById = new Map(
+      subRows.map((r) => [r.employee_id, cleanPaths(r.image_paths)]),
+    );
+    const photoUrls = await signImagePaths(
+      subRows.flatMap((r) => cleanPaths(r.image_paths)),
     );
     const extraById = new Map(
       allocRows.map((r) => [
@@ -1185,6 +1418,7 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
         uncovered: away ? dueNames.length : 0,
         doneServices,
         pendingServices,
+        images: withUrls(photoPathsById.get(e.id), photoUrls),
       };
     });
 
@@ -1209,6 +1443,7 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
           pending: sum("pending"),
           percent: due ? Math.round((done / due) * 100) : null,
           uncovered: sum("uncovered"),
+          photos: rows.reduce((t, r) => t + r.images.length, 0),
         },
         rows,
       },

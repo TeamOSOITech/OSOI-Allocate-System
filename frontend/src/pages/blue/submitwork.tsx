@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { authFetch } from "../../utils/authFetch";
 import { fontSize, fontWeight, radius } from "../../styles/theme";
 import { ui, useIsMobileBlue } from "./ui";
+import { WorkImagePicker, uploadWorkImages, removeWorkImage, type SavedImage } from "./workimages";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 
@@ -18,7 +19,12 @@ type MyServices = {
     services: Service[];
     allocated?: boolean;
     workDate: string;
-    submitted: { services: string[]; note: string; updatedAt: string } | null;
+    submitted: {
+        services: string[];
+        note: string;
+        updatedAt: string;
+        images?: SavedImage[];
+    } | null;
 };
 
 export default function BlueSubmitWork() {
@@ -31,6 +37,8 @@ export default function BlueSubmitWork() {
     const [note, setNote] = useState("");
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [savedImages, setSavedImages] = useState<SavedImage[]>([]);
+    const [pendingImages, setPendingImages] = useState<File[]>([]);
     const boxRef = useRef<HTMLDivElement>(null);
 
     const load = useCallback(async () => {
@@ -45,6 +53,8 @@ export default function BlueSubmitWork() {
             setInfo(d);
             setPicked(d.submitted?.services || []);
             setNote(d.submitted?.note || "");
+            setSavedImages(d.submitted?.images || []);
+            setPendingImages([]);
         } catch (e: any) {
             setError(e?.message || "Failed to load your services.");
         } finally {
@@ -82,6 +92,18 @@ export default function BlueSubmitWork() {
             const json = await res.json();
             if (!res.ok || json.success === false)
                 throw new Error(json.message || "Failed to submit");
+            // photos go up after the services are saved (they belong to that report)
+            if (pendingImages.length > 0) {
+                try {
+                    await uploadWorkImages(pendingImages);
+                } catch (e: any) {
+                    setError(
+                        `Work saved, but photos were not uploaded: ${e?.message || "try again"}`
+                    );
+                    load();
+                    return;
+                }
+            }
             setNotice("Submitted. Thank you!");
             setTimeout(() => setNotice(""), 3000);
             load();
@@ -89,6 +111,15 @@ export default function BlueSubmitWork() {
             setError(e?.message || "Failed to submit.");
         } finally {
             setSaving(false);
+        }
+    };
+
+    const removeSaved = async (path: string) => {
+        setError("");
+        try {
+            setSavedImages(await removeWorkImage(path));
+        } catch (e: any) {
+            setError(e?.message || "Failed to remove photo.");
         }
     };
 
@@ -250,6 +281,14 @@ export default function BlueSubmitWork() {
                                     boxSizing: "border-box",
                                     resize: "vertical",
                                 }}
+                            />
+
+                            <WorkImagePicker
+                                saved={savedImages}
+                                pending={pendingImages}
+                                onPendingChange={setPendingImages}
+                                onRemoveSaved={removeSaved}
+                                disabled={saving}
                             />
 
                             <button

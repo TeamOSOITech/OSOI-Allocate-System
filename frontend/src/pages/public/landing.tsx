@@ -3079,7 +3079,7 @@ const Landing = () => {
                         <span>Better Allocation.</span>
                     </h1>
                     <p className="lp-hero-subtitle">
-                        OSOI Allokate assigns daily work to the right person, automatically.
+                        OSOI Allookate assigns daily work to the right person, automatically.
                         Managers set the rules — time of day, department, or task type — and the
                         system handles the rest.
                     </p>
