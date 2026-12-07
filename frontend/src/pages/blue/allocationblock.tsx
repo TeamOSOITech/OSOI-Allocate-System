@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { authFetch } from "../../utils/authFetch";
+import { WorkImagePicker, uploadWorkImages, removeWorkImage, type SavedImage } from "./workimages";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 
@@ -158,7 +159,7 @@ type MyServices = {
     services: { id: string; name: string; time?: string }[];
     allocated?: boolean;
     workDate: string;
-    submitted: { services: string[]; note: string } | null;
+    submitted: { services: string[]; note: string; images?: SavedImage[] } | null;
 };
 
 function SubmitWorkModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
@@ -168,6 +169,8 @@ function SubmitWorkModal({ onClose, onDone }: { onClose: () => void; onDone: () 
     const [picked, setPicked] = useState<string[]>([]);
     const [note, setNote] = useState("");
     const [saving, setSaving] = useState(false);
+    const [savedImages, setSavedImages] = useState<SavedImage[]>([]);
+    const [pendingImages, setPendingImages] = useState<File[]>([]);
 
     useEffect(() => {
         let cancelled = false;
@@ -184,6 +187,7 @@ function SubmitWorkModal({ onClose, onDone }: { onClose: () => void; onDone: () 
                 setInfo(d);
                 setPicked(d.submitted?.services || []);
                 setNote(d.submitted?.note || "");
+                setSavedImages(d.submitted?.images || []);
             } catch (e: any) {
                 if (!cancelled) setError(e?.message || "Failed to load your services.");
             } finally {
@@ -221,10 +225,33 @@ function SubmitWorkModal({ onClose, onDone }: { onClose: () => void; onDone: () 
             const json = await res.json();
             if (!res.ok || json.success === false)
                 throw new Error(json.message || "Failed to submit");
+            if (pendingImages.length > 0) {
+                try {
+                    await uploadWorkImages(pendingImages);
+                } catch (e: any) {
+                    // services are saved; keep the popup open so photos can be retried
+                    setPendingImages([]);
+                    setError(
+                        `Work saved, but photos were not uploaded: ${e?.message || "try again"}`
+                    );
+                    setSaving(false);
+                    window.dispatchEvent(new Event("blue-work-submitted"));
+                    return;
+                }
+            }
             onDone();
         } catch (e: any) {
             setError(e?.message || "Failed to submit.");
             setSaving(false);
+        }
+    };
+
+    const removeSaved = async (path: string) => {
+        setError("");
+        try {
+            setSavedImages(await removeWorkImage(path));
+        } catch (e: any) {
+            setError(e?.message || "Failed to remove photo.");
         }
     };
 
@@ -408,6 +435,14 @@ function SubmitWorkModal({ onClose, onDone }: { onClose: () => void; onDone: () 
                                         fontFamily: "inherit",
                                         resize: "vertical",
                                     }}
+                                />
+
+                                <WorkImagePicker
+                                    saved={savedImages}
+                                    pending={pendingImages}
+                                    onPendingChange={setPendingImages}
+                                    onRemoveSaved={removeSaved}
+                                    disabled={saving}
                                 />
 
                                 <button
