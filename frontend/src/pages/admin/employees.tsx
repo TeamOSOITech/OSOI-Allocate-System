@@ -6,6 +6,7 @@ import { authFetch } from "../../utils/authFetch";
 import { useRoleLabels } from "../../context/roleLabelsContext";
 import MyPendingApprovals from "../../components/mypendingapprovals";
 import { useCollarMode } from "../../context/collarmode";
+import { canBeReportingManager } from "../../utils/reportingHierarchy";
 //import Sidebar from "../../components/sidebar";
 
 const MOBILE_BREAKPOINT = 768;
@@ -1013,13 +1014,25 @@ export default function Employees() {
     // name + email so two people with the same name are distinguishable.
     // The employee currently open in the drawer is excluded so they can't
     // be set as their own manager.
+    //
+    // ROLE RULE: only employees STRICTLY senior to the role being edited
+    // are offered (Team Member < Vertical Head < Process Lead < Ops Manager
+    // < Audit Manager < Global Admin). Same role or lower never appears.
+    // It follows the Role dropdown live: change the role in the drawer and
+    // this list updates.
+    const editingRole = editForm?.role ?? selectedEmployee?.role ?? "";
     const reportingManagerOptions = useMemo(
         () =>
             employees
-                .filter((e) => e.email && e.id !== editForm?.id)
+                .filter(
+                    (e) =>
+                        e.email &&
+                        e.id !== editForm?.id &&
+                        canBeReportingManager(e.role, editingRole)
+                )
                 .map((e) => ({ value: e.email, label: `${e.name} (${e.email})` }))
                 .sort((a, b) => a.label.localeCompare(b.label)),
-        [employees, editForm?.id]
+        [employees, editForm?.id, editingRole]
     );
 
     // Department dropdown options for the drawer — merges the curated
@@ -2108,9 +2121,26 @@ export default function Employees() {
                                             className="emp-drawer-select"
                                             style={styles.detailsInput}
                                             value={drawerData.role || ""}
-                                            onChange={(e) =>
-                                                updateEditField("role", e.target.value)
-                                            }
+                                            onChange={(e) => {
+                                                const newRole = e.target.value;
+                                                updateEditField("role", newRole);
+                                                // Drop the current manager if they are no longer
+                                                // senior to the newly chosen role.
+                                                const cur = (drawerData.reportingManager || "")
+                                                    .trim()
+                                                    .toLowerCase();
+                                                if (cur) {
+                                                    const mgr = employees.find(
+                                                        (m) => (m.email || "").toLowerCase() === cur
+                                                    );
+                                                    if (
+                                                        mgr &&
+                                                        !canBeReportingManager(mgr.role, newRole)
+                                                    ) {
+                                                        updateEditField("reportingManager", null);
+                                                    }
+                                                }
+                                            }}
                                         >
                                             <option value="">Select role</option>
                                             {roleDropdownOptions.map((r) => (
@@ -2234,7 +2264,7 @@ export default function Employees() {
                                         // set as their own manager. Falls back to a plain
                                         // text input if the list is empty (still loading),
                                         // so editing never gets blocked.
-                                        reportingManagerOptions.length > 0 ? (
+                                        employees.length > 0 ? (
                                             <select
                                                 className="emp-drawer-select"
                                                 style={styles.detailsInput}
@@ -2246,7 +2276,11 @@ export default function Employees() {
                                                     )
                                                 }
                                             >
-                                                <option value="">Select manager</option>
+                                                <option value="">
+                                                    {reportingManagerOptions.length === 0
+                                                        ? "No senior manager available"
+                                                        : "Select manager"}
+                                                </option>
                                                 {/* Keep the existing value selectable even if
                                                     it doesn't match any current employee
                                                     (e.g. a manager who has since left), so
