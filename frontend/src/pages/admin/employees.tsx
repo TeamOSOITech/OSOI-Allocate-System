@@ -1723,23 +1723,6 @@ export default function Employees() {
                                                     <span style={styles.cardDesignation}>
                                                         {emp.designation}
                                                     </span>
-                                                    <span
-                                                        style={{
-                                                            ...styles.statusPillTable,
-                                                            marginTop: 4,
-                                                            color:
-                                                                emp.status !== "Inactive"
-                                                                    ? "#0f8a78"
-                                                                    : "#6b7280",
-                                                            background:
-                                                                emp.status !== "Inactive"
-                                                                    ? "#e1f7f3"
-                                                                    : "#f1f0f5",
-                                                        }}
-                                                    >
-                                                        <span style={styles.statusDotTable} />
-                                                        {emp.status}
-                                                    </span>
                                                 </div>
 
                                                 <div style={styles.cardTopRight}>
@@ -1856,6 +1839,24 @@ export default function Employees() {
                                                                 </button>
                                                             )}
                                                     </div>
+                                                    <span
+                                                        style={{
+                                                            ...styles.statusPillTable,
+                                                            padding: "1px 8px",
+                                                            fontSize: fontSize.xxs,
+                                                            color:
+                                                                emp.status !== "Inactive"
+                                                                    ? "#0f8a78"
+                                                                    : "#6b7280",
+                                                            background:
+                                                                emp.status !== "Inactive"
+                                                                    ? "#e1f7f3"
+                                                                    : "#f1f0f5",
+                                                        }}
+                                                    >
+                                                        <span style={styles.statusDotTable} />
+                                                        {emp.status}
+                                                    </span>
                                                 </div>
                                             </div>
 
