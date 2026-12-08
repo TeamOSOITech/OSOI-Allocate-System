@@ -25,6 +25,8 @@ type Person = {
     status: string;
     services: string[]; // own role duties (automatic)
     extraOptions: string[]; // services that can be given as an extra duty
+    alsoTrainedIn?: string[]; // other roles this person is cross-trained in
+    crossTrainedOptions?: string[]; // services of those roles (shown first)
     extras: string[]; // extra duties saved for the date
     done: string[]; // what they submitted for the date
 };
@@ -83,11 +85,13 @@ function ServicePicker({
     value,
     onChange,
     disabled,
+    highlight = [],
 }: {
     options: string[];
     value: string[];
     onChange: (v: string[]) => void;
     disabled?: boolean;
+    highlight?: string[]; // options from roles the person is cross-trained in
 }) {
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
@@ -172,6 +176,9 @@ function ServicePicker({
                                 onChange={() => toggle(n)}
                             />
                             {n}
+                            {highlight.includes(n) && (
+                                <span style={S.crossBadge}>Cross-trained</span>
+                            )}
                         </label>
                     ))}
                 </div>
@@ -928,9 +935,49 @@ export default function BlueAllocate() {
                                                                                             Extra
                                                                                             duty
                                                                                         </div>
+                                                                                        {(
+                                                                                            p.alsoTrainedIn ||
+                                                                                            []
+                                                                                        ).length >
+                                                                                            0 && (
+                                                                                            <div
+                                                                                                style={
+                                                                                                    S.crossLine
+                                                                                                }
+                                                                                            >
+                                                                                                <i
+                                                                                                    className="ti ti-arrows-shuffle"
+                                                                                                    aria-hidden="true"
+                                                                                                />{" "}
+                                                                                                Cross-trained
+                                                                                                in:{" "}
+                                                                                                {(
+                                                                                                    p.alsoTrainedIn ||
+                                                                                                    []
+                                                                                                ).join(
+                                                                                                    ", "
+                                                                                                )}
+                                                                                            </div>
+                                                                                        )}
                                                                                         <ServicePicker
-                                                                                            options={
-                                                                                                extraOpts
+                                                                                            options={[
+                                                                                                ...(p.crossTrainedOptions ||
+                                                                                                    []),
+                                                                                                ...p.extraOptions.filter(
+                                                                                                    (
+                                                                                                        o
+                                                                                                    ) =>
+                                                                                                        !(
+                                                                                                            p.crossTrainedOptions ||
+                                                                                                            []
+                                                                                                        ).includes(
+                                                                                                            o
+                                                                                                        )
+                                                                                                ),
+                                                                                            ]}
+                                                                                            highlight={
+                                                                                                p.crossTrainedOptions ||
+                                                                                                []
                                                                                             }
                                                                                             value={
                                                                                                 mine
@@ -1294,6 +1341,20 @@ const S: Record<string, CSSProperties> = {
         textTransform: "uppercase",
         letterSpacing: 0.4,
         marginBottom: 4,
+    },
+    crossBadge: {
+        marginLeft: 8,
+        background: "#ECFDF5",
+        color: "#047857",
+        borderRadius: 999,
+        padding: "1px 8px",
+        fontSize: fontSize.xs ?? fontSize.sm,
+        fontWeight: fontWeight.medium,
+    },
+    crossLine: {
+        fontSize: fontSize.sm,
+        color: "#047857",
+        margin: "2px 0 6px",
     },
     ownChip: {
         background: "#F1F5F9",

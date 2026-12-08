@@ -626,6 +626,28 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
       attendanceService.fetchAttendanceForDate(orgId, date),
     ]);
 
+    // every role that has services mapped -> choices for "Also trained in"
+    let roleNames = [];
+    try {
+      const rr = await fetchAllPages(() =>
+        supabase
+          .from("blue_role_services")
+          .select("role_name")
+          .eq("organization_id", orgId)
+          .order("id", { ascending: true }),
+      );
+      const seenR = new Set();
+      rr.forEach((r) => {
+        const k = norm(r.role_name);
+        if (!k || seenR.has(k)) return;
+        seenR.add(k);
+        roleNames.push(clean(r.role_name));
+      });
+      roleNames.sort((a, b) => a.localeCompare(b));
+    } catch (e) {
+      console.error("[bluecollar] team-view roles skipped:", e?.message || e);
+    }
+
     let requirements = [];
     let submissions = [];
     try {
@@ -679,6 +701,7 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
       email: e.email,
       role: e.role,
       designation: e.designation,
+      alsoTrainedIn: e.alsoTrainedIn || [],
       team: clean(e.team) || "Unassigned",
       managerEmail: clean(e.reportingManager),
       managerName:
@@ -698,6 +721,7 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
         standbyTeam: STANDBY_TEAM,
         people,
         locations,
+        roles: roleNames,
         requirements: requirements.map((r) => ({
           team: r.team_name,
           required: r.required_count,
@@ -746,11 +770,11 @@ router.patch(
     try {
       const orgId = req.user.organizationId;
       const { id } = req.params;
-      const { team, locationId } = req.body || {};
+      const { team, locationId, alsoTrainedIn } = req.body || {};
 
       const { data: target, error: tErr } = await supabase
         .from("user_master")
-        .select('"Auth User Id", collar_type')
+        .select('"Auth User Id", "Designation", collar_type')
         .eq("Auth User Id", id)
         .eq("organization_id", orgId)
         .limit(1);
@@ -777,6 +801,41 @@ router.patch(
         }
         update.blue_location_id = locationId || null;
       }
+      // Cross-training: other roles this person can also do. Only roles
+      // that really have services mapped are accepted, and their own
+      // Designation is dropped (they already do it).
+      if (alsoTrainedIn !== undefined) {
+        if (!Array.isArray(alsoTrainedIn)) {
+          return res.status(400).json({
+            success: false,
+            message: "alsoTrainedIn must be a list of roles.",
+          });
+        }
+        const rr = await fetchAllPages(() =>
+          supabase
+            .from("blue_role_services")
+            .select("role_name")
+            .eq("organization_id", orgId)
+            .order("id", { ascending: true }),
+        );
+        const known = new Map(
+          rr.map((r) => [norm(r.role_name), clean(r.role_name)]),
+        );
+        const own = norm(target[0].Designation);
+        const out = [];
+        for (const r of alsoTrainedIn) {
+          const hit = known.get(norm(r));
+          if (!hit) {
+            return res.status(400).json({
+              success: false,
+              message: `"${clean(r)}" is not a role with services mapped.`,
+            });
+          }
+          if (norm(hit) === own || out.includes(hit)) continue;
+          out.push(hit);
+        }
+        update["Also Trained In"] = out;
+      }
       if (!Object.keys(update).length) {
         return res
           .status(400)
@@ -788,7 +847,16 @@ router.patch(
         .update(update)
         .eq("Auth User Id", id)
         .eq("organization_id", orgId);
-      if (error) throw error;
+      if (error) {
+        if (/Also Trained In/i.test(error.message || "")) {
+          return res.status(500).json({
+            success: false,
+            message:
+              'Column "Also Trained In" is missing. Run sql/also_trained_in.sql in Supabase first.',
+          });
+        }
+        throw error;
+      }
       res.json({ success: true });
     } catch (err) {
       fail(res, err, 500, "Failed to move this person.");
@@ -1257,6 +1325,33 @@ function extraServiceOptions(roleServiceRows, designation, locationId) {
   return out.sort((a, b) => a.localeCompare(b));
 }
 
+// Services of the roles a person is cross-trained in ("Also Trained In"),
+// at their location, excluding what their own role already covers.
+function crossTrainedServices(
+  roleServiceRows,
+  designation,
+  alsoTrainedIn,
+  locationId,
+) {
+  const roles = new Set((alsoTrainedIn || []).map(norm));
+  if (!roles.size) return [];
+  const own = new Set(
+    allowedServiceNames(roleServiceRows, designation, locationId).map(norm),
+  );
+  const seen = new Set();
+  const out = [];
+  (roleServiceRows || [])
+    .filter((r) => roles.has(norm(r.role_name)))
+    .filter((r) => !locationId || r.location_id === locationId)
+    .forEach((r) => {
+      const k = norm(r.service_name);
+      if (own.has(k) || seen.has(k)) return;
+      seen.add(k);
+      out.push(r.service_name);
+    });
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
 // Same visibility rule as /team-view: a Vertical Head only sees own team.
 function visibleBluePeople(req, everyone) {
   let blue = everyone.filter((e) => e.collarType === "BLUE");
@@ -1504,6 +1599,15 @@ router.get("/allocations", authorize(...MANAGER_ROLES), async (req, res) => {
         status: attById.get(e.id) || "PRESENT",
         services: allowedServiceNames(rs.data, e.designation, e.locationId),
         extraOptions: extraServiceOptions(rs.data, e.designation, e.locationId),
+        // services of the OTHER roles this person is cross-trained in
+        // (shown first in Extra duty so allocators pick them first)
+        alsoTrainedIn: e.alsoTrainedIn || [],
+        crossTrainedOptions: crossTrainedServices(
+          rs.data,
+          e.designation,
+          e.alsoTrainedIn,
+          e.locationId,
+        ),
         extras: allocById.get(e.id) || [],
         done: doneById.get(e.id) || [],
       }));

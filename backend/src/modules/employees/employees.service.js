@@ -29,6 +29,12 @@ function mapRow(row) {
     // "workedInTeams" — that name mismatch is why Team silently failed to
     // save and always came back empty after refresh.
     team: row["Worked In Teams"] ?? null,
+    // Cross-training: other Blue Collar roles (designations) this person can
+    // also do, besides their own Designation. Column "Also Trained In" is a
+    // text[] (see sql/also_trained_in.sql); missing column -> empty list.
+    alsoTrainedIn: Array.isArray(row["Also Trained In"])
+      ? row["Also Trained In"].filter(Boolean)
+      : [],
     photoUrl: row.photo_url ?? null,
     // Blue Collar mode: "WHITE" (service-based, the default) or "BLUE"
     // (manpower-based), plus the location a Blue Collar employee is at.
