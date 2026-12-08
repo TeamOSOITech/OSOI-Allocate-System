@@ -25,6 +25,7 @@ type Person = {
     name: string;
     email: string | null;
     designation: string | null;
+    alsoTrainedIn?: string[]; // cross-training: other roles they can also do
     team: string;
     managerEmail: string;
     managerName: string;
@@ -39,6 +40,7 @@ type TeamView = {
     standbyTeam: string;
     people: Person[];
     locations: Loc[];
+    roles?: string[]; // every role with services mapped
     requirements: { team: string; required: number }[];
 };
 
@@ -1183,6 +1185,7 @@ export default function BlueTeamView() {
                     person={moving}
                     teams={allTeams}
                     locations={data?.locations || []}
+                    roles={data?.roles || []}
                     standbyTeam={data?.standbyTeam || "Standby"}
                     onClose={() => setMoving(null)}
                     onDone={(msg) => {
@@ -1200,6 +1203,7 @@ function MoveModal({
     person,
     teams,
     locations,
+    roles,
     standbyTeam,
     onClose,
     onDone,
@@ -1207,6 +1211,7 @@ function MoveModal({
     person: Person;
     teams: string[];
     locations: Loc[];
+    roles: string[];
     standbyTeam: string;
     onClose: () => void;
     onDone: (msg: string) => void;
@@ -1214,6 +1219,7 @@ function MoveModal({
     const [team, setTeam] = useState(person.team === "Unassigned" ? "" : person.team);
     const [newTeam, setNewTeam] = useState("");
     const [locationId, setLocationId] = useState(person.locationId || "");
+    const [trained, setTrained] = useState<string[]>(person.alsoTrainedIn || []);
     const [saving, setSaving] = useState(false);
     const [err, setErr] = useState("");
 
@@ -1227,6 +1233,8 @@ function MoveModal({
             if (finalTeam !== (person.team === "Unassigned" ? "" : person.team))
                 body.team = finalTeam;
             if (locationId !== (person.locationId || "")) body.locationId = locationId || null;
+            const before = [...(person.alsoTrainedIn || [])].sort().join("|");
+            if ([...trained].sort().join("|") !== before) body.alsoTrainedIn = trained;
             if (Object.keys(body).length === 0) {
                 onClose();
                 return;
@@ -1238,7 +1246,7 @@ function MoveModal({
             });
             const json = await res.json();
             if (!res.ok || json.success === false) throw new Error(json.message || "Failed");
-            onDone(`${person.name} moved${finalTeam ? ` to ${finalTeam}` : ""}.`);
+            onDone(`${person.name} updated.`);
         } catch (e: any) {
             setErr(e?.message || "Could not move this person.");
         } finally {
@@ -1255,7 +1263,7 @@ function MoveModal({
                 aria-label={`Move ${person.name}`}
                 onClick={(e) => e.stopPropagation()}
             >
-                <h3 style={{ margin: "0 0 4px", fontSize: fontSize["3xl"] }}>Move {person.name}</h3>
+                <h3 style={{ margin: "0 0 4px", fontSize: fontSize["3xl"] }}>Edit {person.name}</h3>
                 <p style={{ ...ui.sub, marginBottom: 14 }}>
                     Now: {person.team} · {person.locationName || NO_LOCATION}
                 </p>
@@ -1304,6 +1312,52 @@ function MoveModal({
                         </option>
                     ))}
                 </select>
+
+                <label style={{ fontSize: fontSize.sm, fontWeight: fontWeight.medium }}>
+                    Also trained in (cross-training)
+                </label>
+                <p style={{ ...ui.sub, margin: "2px 0 6px" }}>
+                    Other roles {person.name} can also do. Allocators see their services first under
+                    Extra duty.
+                </p>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+                    {roles
+                        .filter(
+                            (r) =>
+                                r.trim().toLowerCase() !==
+                                (person.designation || "").trim().toLowerCase()
+                        )
+                        .map((r) => {
+                            const on = trained.includes(r);
+                            return (
+                                <button
+                                    key={r}
+                                    type="button"
+                                    aria-pressed={on}
+                                    onClick={() =>
+                                        setTrained((t) =>
+                                            on ? t.filter((x) => x !== r) : [...t, r]
+                                        )
+                                    }
+                                    style={{
+                                        border: `1px solid ${on ? "#047857" : "#CBD5E1"}`,
+                                        background: on ? "#ECFDF5" : "#fff",
+                                        color: on ? "#047857" : "#334155",
+                                        borderRadius: 999,
+                                        padding: "4px 10px",
+                                        fontSize: fontSize.sm,
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    {on ? "✓ " : "+ "}
+                                    {r}
+                                </button>
+                            );
+                        })}
+                    {roles.length === 0 && (
+                        <span style={ui.sub}>No roles with services mapped yet.</span>
+                    )}
+                </div>
 
                 {err && <div style={ui.error}>{err}</div>}
 

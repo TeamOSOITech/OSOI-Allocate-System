@@ -626,7 +626,7 @@ const Sidebar = ({ onLogout }: SidebarProps) => {
                         style={{ fontSize: fontSize.lg, color: "inherit" }}
                         aria-hidden="true"
                     />
-                    Sign off
+                    Sign out
                 </div>
 
                 {/* Bottom row: the plant illustration sits alignSelf:flex-end
