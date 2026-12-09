@@ -647,7 +647,7 @@ export default function BlueAllocate() {
                     <p style={S.emptyText}>
                         {data?.people.length
                             ? "No one matches these filters."
-                            : "No Blue Collar employees yet. Add them from Add User."}
+                            : "No employees yet. Add them from Add User."}
                     </p>
                 </div>
             ) : (
