@@ -995,7 +995,7 @@ export default function BlueTeamView() {
                         Team View
                     </h2>
                     <p style={{ ...ui.sub, fontSize: fontSize.sm }}>
-                        Blue Collar — manager-wise teams, who is in and who is on leave.
+                        Manager-wise teams, who is in and who is on leave.
                     </p>
                 </div>
                 <div
