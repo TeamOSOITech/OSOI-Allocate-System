@@ -409,7 +409,7 @@ const CSS = `
 .dr-root .dr-empty::after{right:-95px;transform:rotate(-15deg)}
 .dr-root .dr-illustration{width:180px;height:112px;margin-bottom:8px;position:relative;z-index:1;color:var(--t1)}
 .dr-root .dr-illustration svg{width:100%;height:100%}
-.dr-root .dr-empty-title{font-size:18px;font-weight:800;color:#1B2559;margin-bottom:9px;position:relative;z-index:1}
+.dr-root .dr-empty-title{font-size:18px;font-weight:500;color:#1B2559;margin-bottom:9px;position:relative;z-index:1}
 .dr-root .dr-empty-text{font-size:13px;font-weight:600;color:#6B7280;margin-bottom:22px;position:relative;z-index:1}
 .dr-root .dr-reset{display:flex;align-items:center;justify-content:center;gap:9px;background:#fff;color:var(--t1);border:1.5px solid var(--t1);border-radius:30px;padding:11px 23px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;position:relative;z-index:1;transition:.2s}
 .dr-root .dr-reset svg{width:16px;height:16px}
