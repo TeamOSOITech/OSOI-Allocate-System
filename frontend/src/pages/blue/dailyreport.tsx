@@ -44,6 +44,7 @@ type Row = {
     uncovered: number;
     doneServices: string[];
     pendingServices: string[];
+    extraServices?: string[];
     images?: SavedImage[];
 };
 type Report = {
@@ -58,6 +59,9 @@ type Report = {
         pending: number;
         percent: number | null;
         uncovered: number;
+        mappedServices?: number;
+        mappedRoles?: number;
+        mappedLocations?: number;
         photos?: number;
     };
     rows: Row[];
@@ -133,6 +137,13 @@ const ICON = {
             <rect x="3" y="12" width="5" height="9" rx="1" />
             <rect x="10" y="7" width="5" height="14" rx="1" />
             <rect x="17" y="3" width="5" height="18" rx="1" />
+        </Svg>
+    ),
+    extra: (
+        <Svg>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v8" />
+            <path d="M8 12h8" />
         </Svg>
     ),
     download: (
@@ -360,8 +371,8 @@ const CSS = `
 .dr-root .dr-report{flex:1;display:flex;flex-direction:column;border:1px solid rgba(var(--t1-rgb),.16);border-radius:16px;overflow:hidden;background:#fff}
 .dr-root .dr-scroll{flex:1;display:flex;flex-direction:column;overflow-x:auto}
 .dr-root .dr-tablewrap{flex:1;display:flex;flex-direction:column}
-.dr-root .dr-table{min-width:1000px}
-.dr-root .dr-cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr) minmax(0,.55fr) minmax(0,.55fr) minmax(0,.7fr) minmax(0,.9fr) minmax(0,1.1fr);gap:8px;align-items:center}
+.dr-root .dr-table{min-width:1120px}
+.dr-root .dr-cols{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.8fr) minmax(0,.55fr) minmax(0,.55fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,.9fr) minmax(0,1.1fr) 36px;gap:8px;align-items:center}
 .dr-root .dr-thead{padding:16px 18px;background:linear-gradient(100deg,rgba(var(--t1-rgb),.10),rgba(var(--t2-rgb),.05));border-bottom:1px solid rgba(var(--t1-rgb),.14)}
 .dr-root .dr-thead>div{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#1B2559;white-space:nowrap;min-width:0}
 .dr-root .dr-thead>div.dr-c{justify-content:center}
@@ -369,8 +380,22 @@ const CSS = `
 .dr-root .dr-rowwrap{border-top:1px solid rgba(var(--t1-rgb),.10)}
 .dr-root .dr-row{padding:10px 18px;cursor:pointer;transition:background .15s}
 .dr-root .dr-row:hover{background:rgba(var(--t1-rgb),.04)}
-.dr-root .dr-cell{font-size:12px;font-weight:600;color:#374151;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-root .dr-cell{text-align:center;font-size:12px;font-weight:600;color:#374151;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dr-root .dr-num{font-size:13px;font-weight:800;text-align:center}
+.dr-root .dr-expand{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;justify-self:end;flex-shrink:0;color:var(--t1);background:rgba(var(--t1-rgb),.08);border:1px solid rgba(var(--t1-rgb),.16);transition:background .15s,transform .2s}
+.dr-root .dr-expand svg{width:16px;height:16px;transition:transform .2s}
+.dr-root .dr-row:hover .dr-expand,.dr-root .dr-mrow:hover .dr-expand{background:rgba(var(--t1-rgb),.16)}
+.dr-root .dr-expand.is-open{background:var(--t1);color:#fff}
+.dr-root .dr-overlay{position:fixed;inset:0;z-index:1000;background:rgba(17,24,39,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.dr-root .dr-modal{width:100%;max-width:560px;max-height:88vh;overflow:auto;text-align:left;background:#fff;border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.28);padding:20px}
+.dr-root .dr-mhead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dr-root .dr-mclose{width:30px;height:30px;border-radius:8px;border:1px solid rgba(var(--t1-rgb),.18);background:#fff;color:#374151;font-size:18px;line-height:1;cursor:pointer;flex-shrink:0}
+.dr-root .dr-mclose:hover{background:rgba(var(--t1-rgb),.08)}
+.dr-root .dr-mstats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.dr-root .dr-mstat{border:1px solid rgba(var(--t1-rgb),.14);border-radius:12px;padding:8px 6px;text-align:center}
+.dr-root .dr-mstat b{display:block;font-size:18px;font-weight:800}
+.dr-root .dr-mstat span{font-size:11px;color:#6B7280;font-weight:600}
+.dr-root .dr-detail{border-top:none;background:transparent}
 .dr-root .dr-mrow{padding:12px 14px;display:flex;flex-direction:column;gap:8px;cursor:pointer}
 .dr-root .dr-track{flex:1;height:7px;border-radius:999px;background:rgba(var(--t1-rgb),.10);overflow:hidden}
 .dr-root .dr-detail{background:rgba(var(--t1-rgb),.035);border-top:1px dashed rgba(var(--t1-rgb),.18);display:flex;flex-direction:column;gap:8px}
@@ -430,7 +455,7 @@ export default function BlueDailyReport() {
     const [data, setData] = useState<Report | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [open, setOpen] = useState<Set<string>>(new Set());
+    const [selectedId, setSelectedId] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -455,6 +480,13 @@ export default function BlueDailyReport() {
     useEffect(() => {
         load();
     }, [load]);
+
+    useEffect(() => {
+        if (!selectedId) return;
+        const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setSelectedId(null);
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [selectedId]);
 
     const rows = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -484,13 +516,7 @@ export default function BlueDailyReport() {
         return [...list].sort(byName);
     }, [data, search, sortKey]);
 
-    const toggle = (id: string) =>
-        setOpen((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
+    const toggle = (id: string) => setSelectedId(id);
 
     const resetFilters = () => {
         setDate(todayYmd());
@@ -615,10 +641,21 @@ export default function BlueDailyReport() {
         fontWeight: 600,
     });
 
+    const extraCount = (r: Row) => r.extraServices?.length ?? 0;
+    const isExtra = (r: Row, n: string) => (r.extraServices || []).includes(n);
     const renderDetail = (r: Row) => (
         <div
             className="dr-detail"
-            style={{ padding: isMobile ? "10px 14px 14px" : "10px 18px 14px 62px" }}
+            style={{
+                marginTop: 14,
+                padding: "14px 16px",
+                gap: 16,
+                textAlign: "left",
+                alignItems: "stretch",
+                borderRadius: 14,
+                background: "rgba(var(--t1-rgb),.04)",
+                border: "1px solid rgba(var(--t1-rgb),.10)",
+            }}
         >
             {isAway(r.status) ? (
                 <div style={{ fontSize: 12, color: MUTED }}>
@@ -633,49 +670,96 @@ export default function BlueDailyReport() {
                 </div>
             ) : (
                 <>
-                    {r.pendingServices.length > 0 && (
+                    {(r.extraServices?.length ?? 0) > 0 && (
+                        <div style={{ fontSize: 12, color: MUTED }}>
+                            Own duty{" "}
+                            <b style={{ color: "#374151" }}>{r.due - r.extraServices!.length}</b> +
+                            Extra duty <b style={{ color: "#7C3AED" }}>{r.extraServices!.length}</b>
+                        </div>
+                    )}
+                    {r.pendingServices.filter((n) => !isExtra(r, n)).length > 0 && (
                         <div>
                             <div
                                 style={{
                                     fontSize: 11,
                                     fontWeight: 700,
                                     color: AMBER,
-                                    marginBottom: 4,
+                                    marginBottom: 8,
                                 }}
                             >
-                                Pending ({r.pendingServices.length})
+                                Pending ({r.pendingServices.filter((n) => !isExtra(r, n)).length})
                             </div>
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                {r.pendingServices.map((n) => (
-                                    <span key={n} style={chip("#FEF3C7", "#92400E")}>
-                                        {n}
-                                    </span>
-                                ))}
+                                {r.pendingServices
+                                    .filter((n) => !isExtra(r, n))
+                                    .map((n) => (
+                                        <span key={n} style={chip("#FEF3C7", "#92400E")}>
+                                            {n}
+                                        </span>
+                                    ))}
                             </div>
                         </div>
                     )}
-                    {r.doneServices.length > 0 && (
+                    {r.doneServices.filter((n) => !isExtra(r, n)).length > 0 && (
                         <div>
                             <div
                                 style={{
                                     fontSize: 11,
                                     fontWeight: 700,
                                     color: GREEN,
-                                    marginBottom: 4,
+                                    marginBottom: 8,
                                 }}
                             >
-                                Done ({r.doneServices.length})
+                                Done ({r.doneServices.filter((n) => !isExtra(r, n)).length})
                             </div>
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                {r.doneServices.map((n) => (
-                                    <span key={n} style={chip("#DCFCE7", "#166534")}>
-                                        {n}
-                                    </span>
-                                ))}
+                                {r.doneServices
+                                    .filter((n) => !isExtra(r, n))
+                                    .map((n) => (
+                                        <span key={n} style={chip("#DCFCE7", "#166534")}>
+                                            {n}
+                                        </span>
+                                    ))}
                             </div>
                         </div>
                     )}
                 </>
+            )}
+            {!isAway(r.status) && extraCount(r) > 0 && (
+                <div>
+                    <div
+                        style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: "#7C3AED",
+                            marginBottom: 8,
+                        }}
+                    >
+                        Extra duty ({extraCount(r)})
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        {r.extraServices!.map((n) => {
+                            const finished = r.doneServices.includes(n);
+                            return (
+                                <span
+                                    key={n}
+                                    style={{
+                                        ...chip(
+                                            finished ? "#DCFCE7" : "#EDE9FE",
+                                            finished ? "#166534" : "#5B21B6"
+                                        ),
+                                        border: "1px solid #C4B5FD",
+                                    }}
+                                >
+                                    {n}
+                                    <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 800 }}>
+                                        {finished ? "DONE" : "PENDING"}
+                                    </span>
+                                </span>
+                            );
+                        })}
+                    </div>
+                </div>
             )}
             {(r.images?.length ?? 0) > 0 && (
                 <div>
@@ -691,7 +775,15 @@ export default function BlueDailyReport() {
     const bar = (r: Row) => {
         const tone = pctTone(r.percent);
         return (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            <div
+                style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 8,
+                    minWidth: 0,
+                }}
+            >
                 <div className="dr-track">
                     <div
                         style={{
@@ -779,11 +871,14 @@ export default function BlueDailyReport() {
     // first few photos as small thumbnails right in the table row
     const photoStrip = (r: Row) => {
         const imgs = r.images || [];
-        if (imgs.length === 0) return <span style={{ fontSize: 12, color: "#9CA3AF" }}>-</span>;
+        if (imgs.length === 0)
+            return <span style={{ fontSize: 12, color: "#9CA3AF", textAlign: "center" }}>-</span>;
         const shown = imgs.slice(0, 2);
         const more = imgs.length - shown.length;
         return (
-            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <div
+                style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 4 }}
+            >
                 {shown.map((im) => (
                     <img
                         key={im.path}
@@ -809,8 +904,20 @@ export default function BlueDailyReport() {
         color: v === 0 ? "#9CA3AF" : color || "#374151",
     });
 
+    const expandBtn = (isOpen: boolean) => (
+        <span
+            className={`dr-expand${isOpen ? " is-open" : ""}`}
+            title="View service details"
+            aria-hidden="true"
+        >
+            <Svg sw={2.5}>
+                <path d="m6 9 6 6 6-6" />
+            </Svg>
+        </span>
+    );
+
     const renderRow = (r: Row) => {
-        const isOpen = open.has(r.id);
+        const isOpen = selectedId === r.id;
         const onKey = (e: KeyboardEvent) => e.key === "Enter" && toggle(r.id);
         return (
             <div key={r.id} className="dr-rowwrap">
@@ -818,6 +925,7 @@ export default function BlueDailyReport() {
                     <div
                         className="dr-mrow"
                         role="button"
+                        aria-expanded={isOpen}
                         tabIndex={0}
                         onClick={() => toggle(r.id)}
                         onKeyDown={onKey}
@@ -831,7 +939,10 @@ export default function BlueDailyReport() {
                             }}
                         >
                             {agentCell(r)}
-                            {statusPill(r)}
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                {statusPill(r)}
+                                {expandBtn(isOpen)}
+                            </div>
                         </div>
                         <div style={{ display: "flex", gap: 14, fontSize: 12, color: MUTED }}>
                             <span>
@@ -843,6 +954,11 @@ export default function BlueDailyReport() {
                             <span>
                                 Pending <b style={{ color: AMBER }}>{r.pending}</b>
                             </span>
+                            {extraCount(r) > 0 && (
+                                <span>
+                                    Extra <b style={{ color: "#7C3AED" }}>{extraCount(r)}</b>
+                                </span>
+                            )}
                         </div>
                         {bar(r)}
                     </div>
@@ -850,6 +966,7 @@ export default function BlueDailyReport() {
                     <div
                         className="dr-cols dr-row"
                         role="button"
+                        aria-expanded={isOpen}
                         tabIndex={0}
                         onClick={() => toggle(r.id)}
                         onKeyDown={onKey}
@@ -857,7 +974,9 @@ export default function BlueDailyReport() {
                         {agentCell(r)}
                         <span className="dr-cell">{r.locationName || "-"}</span>
                         <span className="dr-cell">{r.team || "-"}</span>
-                        <span>{statusPill(r)}</span>
+                        <span style={{ display: "flex", justifyContent: "center" }}>
+                            {statusPill(r)}
+                        </span>
                         <span className="dr-num" style={numStyle(r.due)}>
                             {r.due}
                         </span>
@@ -867,14 +986,19 @@ export default function BlueDailyReport() {
                         <span className="dr-num" style={numStyle(r.pending, AMBER)}>
                             {r.pending}
                         </span>
+                        <span className="dr-num" style={numStyle(extraCount(r), "#7C3AED")}>
+                            {extraCount(r) || "-"}
+                        </span>
                         {photoStrip(r)}
                         {bar(r)}
+                        {expandBtn(isOpen)}
                     </div>
                 )}
-                {isOpen && renderDetail(r)}
             </div>
         );
     };
+
+    const selected = selectedId ? rows.find((x) => x.id === selectedId) || null : null;
 
     return (
         <div
@@ -896,8 +1020,7 @@ export default function BlueDailyReport() {
                             <div style={{ minWidth: 0 }}>
                                 <h2 className="dr-title">Agent-wise Daily Report</h2>
                                 <p className="dr-sub">
-                                    Know who&apos;s present, how many services were due, and how
-                                    many are done.
+                                    Who&apos;s present, what&apos;s due, what&apos;s done
                                 </p>
                             </div>
                         </div>
@@ -990,14 +1113,16 @@ export default function BlueDailyReport() {
                                 {!isMobile && (
                                     <div className="dr-cols dr-thead">
                                         {th(ICON.hAgent, "Agent")}
-                                        {th(ICON.hLocation, "Location")}
-                                        {th(ICON.hTeam, "Team")}
-                                        {th(ICON.hStatus, "Status")}
+                                        {th(ICON.hLocation, "Location", true)}
+                                        {th(ICON.hTeam, "Team", true)}
+                                        {th(ICON.hStatus, "Status", true)}
                                         {th(ICON.calendar, "Due", true)}
                                         {th(ICON.check, "Done", true)}
                                         {th(ICON.clock, "Pending", true)}
-                                        {th(ICON.photo, "Photos")}
-                                        {th(ICON.hTrophy, "Completion")}
+                                        {th(ICON.extra, "Extra Duty", true)}
+                                        {th(ICON.photo, "Photos", true)}
+                                        {th(ICON.hTrophy, "Completion", true)}
+                                        <div />
                                     </div>
                                 )}
 
@@ -1030,6 +1155,67 @@ export default function BlueDailyReport() {
                         </div>
                     </div>
                 </div>
+                {selected && (
+                    <div className="dr-overlay" onClick={() => setSelectedId(null)}>
+                        <div
+                            className="dr-modal"
+                            role="dialog"
+                            aria-modal="true"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="dr-mhead">
+                                <div style={{ minWidth: 0 }}>
+                                    {agentCell(selected)}
+                                    <div
+                                        style={{
+                                            marginTop: 10,
+                                            display: "flex",
+                                            flexWrap: "wrap",
+                                            gap: 8,
+                                            alignItems: "center",
+                                            fontSize: 12,
+                                            color: MUTED,
+                                        }}
+                                    >
+                                        {statusPill(selected)}
+                                        <span>{selected.locationName || "-"}</span>
+                                        <span>&middot;</span>
+                                        <span>{selected.team || "-"}</span>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="dr-mclose"
+                                    aria-label="Close"
+                                    onClick={() => setSelectedId(null)}
+                                >
+                                    &times;
+                                </button>
+                            </div>
+                            <div className="dr-mstats">
+                                <div className="dr-mstat">
+                                    <b>{selected.due}</b>
+                                    <span>Due</span>
+                                </div>
+                                <div className="dr-mstat">
+                                    <b style={{ color: GREEN }}>{selected.done}</b>
+                                    <span>Done</span>
+                                </div>
+                                <div className="dr-mstat">
+                                    <b style={{ color: AMBER }}>{selected.pending}</b>
+                                    <span>Pending</span>
+                                </div>
+                                <div className="dr-mstat">
+                                    <b style={{ color: pctTone(selected.percent).fg }}>
+                                        {selected.percent === null ? "-" : `${selected.percent}%`}
+                                    </b>
+                                    <span>Complete</span>
+                                </div>
+                            </div>
+                            {renderDetail(selected)}
+                        </div>
+                    </div>
+                )}
             </div>
         </div>
     );

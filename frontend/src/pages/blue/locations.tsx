@@ -226,15 +226,6 @@ export default function BlueLocations() {
         );
     }, [rows, locFilter, search]);
 
-    const totals = useMemo(
-        () => ({
-            roles: new Set(rows.map((r) => r.role.toLowerCase())).size,
-            services: rows.length,
-            locations: new Set(rows.map((r) => r.locationId)).size,
-        }),
-        [rows]
-    );
-
     const details = detailsKey ? groups.find((g) => g.key === detailsKey) || null : null;
     const hasData = rows.length > 0;
 
@@ -261,15 +252,7 @@ export default function BlueLocations() {
             <div style={isMobile ? S.headerRowMobile : S.headerRow}>
                 <div style={{ textAlign: "left" }}>
                     <h2 style={S.pageTitle}>Services</h2>
-                    <p style={S.headerSubtext}>
-                        {hasData
-                            ? `Blue Collar — ${totals.services} services · ${totals.roles} ${
-                                  totals.roles === 1 ? "role" : "roles"
-                              } · ${totals.locations} ${
-                                  totals.locations === 1 ? "location" : "locations"
-                              }`
-                            : "Blue Collar — which services each role does at each location."}
-                    </p>
+                    <p style={S.headerSubtext}>Duties mapped by designation</p>
                 </div>
                 <div style={S.headerActions}>
                     <button
