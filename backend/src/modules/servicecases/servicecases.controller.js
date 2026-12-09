@@ -267,6 +267,39 @@ async function getAutoPrefix(req, res) {
 
 // NEW: Case Register — Client column. Same shape as getProductNameMap
 // below, just pointed at the clients table instead of service_master.
+// "From count" cases are created by the EMPLOYEE when they type the case
+// numbers of a count that someone else allocated to them, so the case row
+// itself only records the employee as "allocated by". The real allocator is
+// stored on the count allocation (service_case_count_allocations), keyed by
+// count + employee. Returns { "<count_id>|<employee_id>": allocatorUserId }.
+async function getCountAllocatorMap(rows, organizationId) {
+  const countIds = [
+    ...new Set(rows.filter((r) => r.count_id).map((r) => r.count_id)),
+  ];
+  const out = {};
+  try {
+    for (let i = 0; i < countIds.length; i += 150) {
+      const { data, error } = await supabase
+        .from("service_case_count_allocations")
+        .select("count_id, employee_id, allocated_by")
+        .eq("organization_id", organizationId)
+        .in("count_id", countIds.slice(i, i + 150));
+      if (error) throw error;
+      (data || []).forEach((a) => {
+        if (a.allocated_by)
+          out[`${a.count_id}|${a.employee_id}`] = a.allocated_by;
+      });
+    }
+  } catch (e) {
+    // never break the list over this - fall back to the case's own value
+    console.error(
+      "[service-cases] count allocator lookup skipped:",
+      e?.message || e,
+    );
+  }
+  return out;
+}
+
 async function getClientNameMap(clientIds, organizationId) {
   const uniqueIds = [...new Set(clientIds.filter(Boolean))];
   if (uniqueIds.length === 0) return {};
@@ -521,7 +554,7 @@ async function getEmployeeNameMap(employeeIds, organizationId) {
   if (uniqueIds.length === 0) return {};
   const { data, error } = await supabase
     .from("user_master")
-    .select('"Auth User Id", "First Name", "Last Name"')
+    .select('"Auth User Id", "First Name", "Last Name", "Email"')
     .eq("organization_id", organizationId)
     .in("Auth User Id", uniqueIds);
   if (error) {
@@ -531,7 +564,12 @@ async function getEmployeeNameMap(employeeIds, organizationId) {
   return (data || []).reduce((acc, u) => {
     const firstName = u["First Name"] ?? "";
     const lastName = u["Last Name"] ?? "";
-    acc[u["Auth User Id"]] = `${firstName} ${lastName}`.trim() || null;
+    // A person whose First/Last Name are empty (e.g. an admin account that
+    // was created without a name) used to resolve to null, so columns such
+    // as "Allocated By" showed "—" even though the id was saved. Fall back
+    // to the e-mail so the person is always identifiable.
+    acc[u["Auth User Id"]] =
+      `${firstName} ${lastName}`.trim() || u["Email"] || null;
     return acc;
   }, {});
 }
@@ -820,6 +858,15 @@ async function listServiceCases(req, res) {
     }
 
     const rows = data || [];
+    // real allocator of "From count" cases (see getCountAllocatorMap)
+    const countAllocBy = await getCountAllocatorMap(
+      rows,
+      req.user.organizationId,
+    );
+    const allocatorOf = (r) =>
+      (r.count_id && countAllocBy[`${r.count_id}|${r.assigned_employee_id}`]) ||
+      r.allocated_by ||
+      null;
     // PERF FIX: these 4 lookups don't depend on each other, so they run
     // concurrently instead of back-to-back.
     const [productMap, employeeMap, clientMap, subclientMap] =
@@ -836,7 +883,7 @@ async function listServiceCases(req, res) {
             r.audit_employee_id,
             // "Allocated By" — who ran the allocate/auto-allocate
             // action, not just who it landed on.
-            r.allocated_by,
+            allocatorOf(r),
             // "Submitted By" — who actually pressed Submit (the employee,
             // or a Super Admin / Ops Manager submitting on their behalf).
             r.submitted_by,
@@ -876,8 +923,8 @@ async function listServiceCases(req, res) {
       allocatedAt: r.allocated_at || null,
       // who performed the allocation (manual or auto) — shown next to
       // the assigned employee.
-      allocatedById: r.allocated_by || null,
-      allocatedByName: employeeMap[r.allocated_by] || null,
+      allocatedById: allocatorOf(r),
+      allocatedByName: employeeMap[allocatorOf(r)] || null,
       profile: r.profile || "",
       // employee's own submission of their work on this case — separate
       // from allocation_status. 'SUBMITTED' once the assigned employee
