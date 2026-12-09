@@ -1111,10 +1111,7 @@ export default function BlueTeamView() {
             )}
 
             {!loading && data && data.people.length === 0 && (
-                <div style={ui.card}>
-                    No Blue Collar employees yet. Switch to Blue Collar on Home and add people from
-                    Add User.
-                </div>
+                <div style={ui.card}>No employees yet. Add people from Add User.</div>
             )}
 
             {nothingMatches && (
