@@ -1471,16 +1471,21 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
         const key = norm(r.service_name);
         if (!due.has(key)) due.set(key, r.service_name);
       });
-      // + extra duties a manager gave for this date
+      // + extra duties a manager gave for this date (kept apart so the
+      // report can label them as "Extra duty")
+      const extraKeys = new Set();
       (extraById.get(e.id) || []).forEach((name) => {
         const key = norm(name);
-        if (due.has(key)) return;
+        if (!key || due.has(key)) return;
         const hit = roleRows.find(
           (r) =>
             norm(r.service_name) === key &&
             (!e.locationId || r.location_id === e.locationId),
         );
-        if (hit) due.set(key, hit.service_name);
+        // given on purpose by a manager, so it is shown even if the
+        // role mapping changed afterwards
+        due.set(key, hit ? hit.service_name : clean(name));
+        extraKeys.add(key);
       });
 
       const status = attById.get(e.id) || "PRESENT";
@@ -1513,6 +1518,10 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
         uncovered: away ? dueNames.length : 0,
         doneServices,
         pendingServices,
+        // names (from the done / pending lists) that are extra duty
+        extraServices: away
+          ? []
+          : dueNames.filter((n) => extraKeys.has(norm(n))),
         images: withUrls(photoPathsById.get(e.id), photoUrls),
       };
     });
@@ -1538,6 +1547,24 @@ router.get("/daily-report", authorize(...MANAGER_ROLES), async (req, res) => {
           pending: sum("pending"),
           percent: due ? Math.round((done / due) * 100) : null,
           uncovered: sum("uncovered"),
+          // services mapped to designations (same count as the Services page)
+          mappedServices: (locationFilter
+            ? roleRows.filter((r) => r.location_id === locationFilter)
+            : roleRows
+          ).length,
+          mappedRoles: new Set(
+            (locationFilter
+              ? roleRows.filter((r) => r.location_id === locationFilter)
+              : roleRows
+            ).map((r) => norm(r.role_name)),
+          ).size,
+          mappedLocations: new Set(
+            (locationFilter
+              ? roleRows.filter((r) => r.location_id === locationFilter)
+              : roleRows
+            ).map((r) => r.location_id),
+          ).size,
+          extra: rows.reduce((t, r) => t + r.extraServices.length, 0),
           photos: rows.reduce((t, r) => t + r.images.length, 0),
         },
         rows,
