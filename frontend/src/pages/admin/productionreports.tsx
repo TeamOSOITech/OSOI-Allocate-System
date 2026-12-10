@@ -861,29 +861,33 @@ export default function ProductionReport() {
                 );
                 const cJson = await cRes.json();
                 if (!(cRes.ok && cJson.success)) return [];
-                return (cJson.data || []).map((r: any): ServiceCaseRow => ({
-                    id: String(r.id),
-                    caseNumber: r.caseNumber || "-",
-                    // carried-over cases keep their Urgent flag (from the history log)
-                    isUrgent: !!r.isUrgent,
-                    productId: r.productId != null ? String(r.productId) : "",
-                    productName: r.productName ?? null,
-                    clientId: r.clientId != null ? String(r.clientId) : null,
-                    clientName: r.clientName ?? null,
-                    subclientName: r.subclientName ?? null,
-                    workDate: r.workDate || localYmd(r.allocatedAt),
-                    assignedEmployeeId: r.employeeId != null ? String(r.employeeId) : null,
-                    assignedEmployeeName: r.employeeName ?? null,
-                    allocatedByName: null,
-                    allocationStatus: "ALLOCATED",
-                    quantity: null,
-                    amount: null,
-                    submissionStatus: "PENDING",
-                    submissionType: null,
-                    queryText: null,
-                    submittedAt: null,
-                    allocatedAt: r.allocatedAt ?? null,
-                }));
+                // Declined / never-accepted work went straight back to the pool, so
+                // it must NOT sit under the employee's name as allocated work.
+                return (cJson.data || [])
+                    .filter((r: any) => r.wasAccepted !== false)
+                    .map((r: any): ServiceCaseRow => ({
+                        id: String(r.id),
+                        caseNumber: r.caseNumber || "-",
+                        // carried-over cases keep their Urgent flag (from the history log)
+                        isUrgent: !!r.isUrgent,
+                        productId: r.productId != null ? String(r.productId) : "",
+                        productName: r.productName ?? null,
+                        clientId: r.clientId != null ? String(r.clientId) : null,
+                        clientName: r.clientName ?? null,
+                        subclientName: r.subclientName ?? null,
+                        workDate: r.workDate || localYmd(r.allocatedAt),
+                        assignedEmployeeId: r.employeeId != null ? String(r.employeeId) : null,
+                        assignedEmployeeName: r.employeeName ?? null,
+                        allocatedByName: null,
+                        allocationStatus: "ALLOCATED",
+                        quantity: null,
+                        amount: null,
+                        submissionStatus: "PENDING",
+                        submissionType: null,
+                        queryText: null,
+                        submittedAt: null,
+                        allocatedAt: r.allocatedAt ?? null,
+                    }));
             });
 
             // Count units handed out in the range and returned to the pool
@@ -899,6 +903,7 @@ export default function ProductionReport() {
                 if (!(ccRes.ok && ccJson.success)) return [];
                 const out: CountRow[] = [];
                 (ccJson.data || []).forEach((r: any) => {
+                    if (r.wasAccepted === false) return; // declined / not accepted: back in the pool
                     const qty = Number(r.returnedQuantity) || 0;
                     if (qty <= 0) return;
                     out.push({
