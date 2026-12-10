@@ -1664,17 +1664,6 @@ const Products = () => {
                                                     <span style={styles.cardName}>
                                                         {p.product_name}
                                                     </span>
-                                                    <span
-                                                        style={{
-                                                            ...styles.cardCountBadge,
-                                                            background: `${avatar.solid}1A`,
-                                                            color: avatar.solid,
-                                                        }}
-                                                    >
-                                                        {p.time_unit === "hours"
-                                                            ? "Hourly"
-                                                            : "Per minute"}
-                                                    </span>
                                                     {isPendingCreate(p) && (
                                                         <span style={styles.pendingBadge}>
                                                             Awaiting approval
@@ -1693,6 +1682,28 @@ const Products = () => {
                                                         {formatTimeTaken(p.time_taken, p.time_unit)}
                                                     </span>
                                                 </div>
+                                                {p.teams && p.teams.length > 0 && (
+                                                    <div
+                                                        style={styles.cardSimpleInfoRow}
+                                                        title={p.teams.join(", ")}
+                                                    >
+                                                        <i
+                                                            className="ti ti-users"
+                                                            style={styles.cardInfoIcon}
+                                                        />
+                                                        <span
+                                                            style={{
+                                                                ...styles.cardSimpleInfoValue,
+                                                                overflow: "hidden",
+                                                                textOverflow: "ellipsis",
+                                                                whiteSpace: "nowrap",
+                                                                minWidth: 0,
+                                                            }}
+                                                        >
+                                                            {p.teams.join(", ")}
+                                                        </span>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <button
