@@ -1700,8 +1700,29 @@ const Products = () => {
                                                                 minWidth: 0,
                                                             }}
                                                         >
-                                                            {p.teams.join(", ")}
+                                                            {p.teams.slice(0, 2).join(", ")}
                                                         </span>
+                                                        {p.teams.length > 2 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setViewDetails(p)}
+                                                                title="View all teams"
+                                                                aria-label={`View ${p.teams.length - 2} more teams`}
+                                                                style={{
+                                                                    flexShrink: 0,
+                                                                    border: "none",
+                                                                    cursor: "pointer",
+                                                                    padding: "2px 8px",
+                                                                    borderRadius: 999,
+                                                                    fontSize: 12,
+                                                                    fontWeight: 700,
+                                                                    background: `${avatar.solid}1A`,
+                                                                    color: avatar.solid,
+                                                                }}
+                                                            >
+                                                                +{p.teams.length - 2}
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>
