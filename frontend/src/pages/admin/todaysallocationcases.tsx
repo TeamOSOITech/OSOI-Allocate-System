@@ -787,9 +787,14 @@ export default function TodaysAllocationCases({
             const att = attendanceByEmployee[e.id];
             if (att === "ABSENT" || att === "LEAVE") return false;
             const isTeamMatched = teamMatched.some((t) => t.id === e.id);
-            const isExplicitlyPresent = att === "PRESENT" || att === "HALF_DAY";
             const isExternalMember = externalMemberIds.has(e.id);
-            return isTeamMatched || isExplicitlyPresent || isExternalMember;
+            // FIX: strict team mapping. This used to also let in anyone whose
+            // attendance was marked PRESENT / HALF_DAY, whatever their team, so
+            // Smart Allocate handed the service to people who are not mapped to
+            // it. Only team-mapped employees (and explicitly added external
+            // members of the service) are eligible, same as the count flow
+            // (getEligibleEmployeesForProduct above).
+            return isTeamMatched || isExternalMember;
         });
     }, [employees, selectedProduct, attendanceByEmployee, externalMemberIds]);
 
