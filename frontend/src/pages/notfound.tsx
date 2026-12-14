@@ -17,11 +17,25 @@
 // correctly instead of being hardcoded white.
 
 import { Link } from "react-router-dom";
+import { useEffect } from "react";
 import type { CSSProperties } from "react";
 import { useTheme } from "../context/themecontext";
 
 export default function NotFound() {
     const { colors: themeColors } = useTheme();
+
+    // Soft-404 guard: this route renders with HTTP 200 (it is client-side),
+    // so tell search engines not to index it. Removed again on unmount so
+    // the tag never leaks onto real pages.
+    useEffect(() => {
+        const meta = document.createElement("meta");
+        meta.name = "robots";
+        meta.content = "noindex";
+        document.head.appendChild(meta);
+        return () => {
+            document.head.removeChild(meta);
+        };
+    }, []);
 
     return (
         <div style={styles.wrap}>
