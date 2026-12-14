@@ -66,6 +66,8 @@ async function attachPendingApprovals(products, organizationId) {
     time_taken: req.payload?.time_taken ?? null,
     time_unit: req.payload?.time_unit ?? null,
     teams: req.payload?.teams || [],
+    is_full_day: req.payload?.is_full_day === true,
+    duties: req.payload?.duties || [],
     has_case_number: req.payload?.has_case_number ?? true,
     hidden: false,
     approvalStatus: "PENDING_CREATE",
@@ -176,6 +178,8 @@ const createProduct = async (req, res) => {
       teams,
       has_case_number,
       status,
+      is_full_day,
+      duties,
     } = req.body;
 
     if (status !== undefined && !["Active", "Inactive"].includes(status)) {
@@ -212,11 +216,29 @@ const createProduct = async (req, res) => {
     }
 
     const product = await productService.createProduct(
-      { product_name, time_taken, time_unit, teams, has_case_number, status },
+      {
+        product_name,
+        time_taken,
+        time_unit,
+        teams,
+        has_case_number,
+        status,
+        is_full_day,
+        duties,
+      },
       req.user.organizationId,
     );
 
     return res.status(201).json({ success: true, data: product });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const getDutyOptions = async (req, res) => {
+  try {
+    const data = await productService.getDutyOptions(req.user.organizationId);
+    return res.status(200).json({ success: true, data });
   } catch (error) {
     return sendError(res, error, 500);
   }
@@ -493,6 +515,8 @@ const updateProduct = async (req, res) => {
       teams,
       has_case_number,
       status,
+      is_full_day,
+      duties,
     } = req.body;
 
     if (status !== undefined && !["Active", "Inactive"].includes(status)) {
@@ -524,7 +548,16 @@ const updateProduct = async (req, res) => {
 
     const product = await productService.updateProduct(
       id,
-      { product_name, time_taken, time_unit, teams, has_case_number, status },
+      {
+        product_name,
+        time_taken,
+        time_unit,
+        teams,
+        has_case_number,
+        status,
+        is_full_day,
+        duties,
+      },
       req.user.organizationId,
     );
 
@@ -661,6 +694,7 @@ async function downloadBulkProductTemplate(req, res) {
 module.exports = {
   downloadBulkProductTemplate,
   getAllProducts,
+  getDutyOptions,
   getProductById,
   createProduct,
   bulkUploadProducts,

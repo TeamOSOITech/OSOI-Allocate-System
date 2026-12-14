@@ -41,6 +41,43 @@ const getProductById = async (id, organizationId) => {
   return data;
 };
 
+// Trimmed, non-empty, unique (ignoring case) duty names.
+const cleanDuties = (list) => {
+  const seen = new Map();
+  (Array.isArray(list) ? list : []).forEach((d) => {
+    const name = typeof d === "string" ? d.trim().replace(/\s+/g, " ") : "";
+    if (name && !seen.has(name.toLowerCase())) {
+      seen.set(name.toLowerCase(), name.slice(0, 100));
+    }
+  });
+  return [...seen.values()];
+};
+
+// Duties offered in the Full Day dropdown: the agent-based (Blue Collar)
+// Services list plus duties already saved on this org's services.
+const getDutyOptions = async (organizationId) => {
+  const [blue, own] = await Promise.all([
+    supabase
+      .from("blue_role_services")
+      .select("service_name")
+      .eq("organization_id", organizationId),
+    supabase
+      .from(TABLE)
+      .select("duties")
+      .eq("organization_id", organizationId)
+      .eq("is_full_day", true),
+  ]);
+  if (own.error) throw own.error;
+  // an org / database without the agent-based tables still gets its own duties
+  if (blue.error)
+    console.error("[duties] blue_role_services:", blue.error.message);
+
+  return cleanDuties([
+    ...(blue.data || []).map((r) => r.service_name),
+    ...(own.data || []).flatMap((r) => r.duties || []),
+  ]).sort((a, b) => a.localeCompare(b));
+};
+
 // FIX: explicitly set hidden: false on every new product, so future rows
 // never land back in that ambiguous NULL state that caused the bug above.
 //
@@ -59,6 +96,8 @@ const createProduct = async (payload, organizationId) => {
     teams,
     has_case_number,
     status,
+    is_full_day,
+    duties,
   } = payload;
 
   const { data, error } = await supabase
@@ -71,6 +110,8 @@ const createProduct = async (payload, organizationId) => {
         time_taken,
         time_unit,
         teams: teams || [],
+        is_full_day: is_full_day === true,
+        duties: is_full_day === true ? cleanDuties(duties) : [],
         // NEW: does this service come with a case number? Defaults to
         // true (the old behaviour) when the caller doesn't say.
         has_case_number: has_case_number ?? true,
@@ -120,6 +161,8 @@ const updateProduct = async (id, payload, organizationId) => {
     teams,
     has_case_number,
     status,
+    is_full_day,
+    duties,
   } = payload;
 
   const patch = {
@@ -137,6 +180,12 @@ const updateProduct = async (id, payload, organizationId) => {
   // older clients / field-only updates don't reset it.
   if (has_case_number !== undefined) {
     patch.has_case_number = has_case_number;
+  }
+
+  // only touch the Full Day fields when the caller sent them
+  if (is_full_day !== undefined) {
+    patch.is_full_day = is_full_day === true;
+    patch.duties = is_full_day === true ? cleanDuties(duties) : [];
   }
 
   // NEW: only touch status when the caller sent it.
@@ -329,6 +378,7 @@ const syncSubclientProducts = async (
 
 module.exports = {
   getAllProducts,
+  getDutyOptions,
   getProductById,
   createProduct,
   bulkCreateProducts,

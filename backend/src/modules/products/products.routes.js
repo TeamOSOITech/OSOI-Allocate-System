@@ -46,6 +46,12 @@ router.get(
   requireAnyPermission("products.manage"),
   productController.downloadBulkProductTemplate,
 );
+// Also above "/:id", for the same reason.
+router.get(
+  "/duties",
+  requireAnyPermission("tasks.amend", "tasks.amend_time", "products.manage"),
+  productController.getDutyOptions,
+);
 router.get("/:id", productController.getProductById);
 
 // PERMISSIONS: create/bulk-upload/delete now use the "products.manage"

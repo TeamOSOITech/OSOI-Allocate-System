@@ -419,29 +419,25 @@ async function createUserAndGenerateResetLink({
       organization_id: organizationId,
       // Only written for Blue Collar users, so White Collar creation keeps
       // working even before the collar_type column exists.
-      ...(metadata?.collarType === "BLUE"
-        ? {
-            collar_type: "BLUE",
-            blue_location_id: metadata?.locationId || null,
-          }
+      ...(metadata?.collarType === "BLUE" ? { collar_type: "BLUE" } : {}),
+      // Location is optional for service-based users.
+      ...(metadata?.locationId
+        ? { blue_location_id: metadata.locationId }
         : {}),
     };
 
     // NEW: optional Blue Collar personal details (sql/blue_employee_details.sql).
     // Only the ones actually filled are written, and only for Blue users.
-    const blueExtras =
-      metadata?.collarType === "BLUE"
-        ? Object.fromEntries(
-            [
-              ["Gender", metadata?.gender],
-              ["Father or Husband Name", metadata?.fatherHusbandName],
-              ["Blood Group", metadata?.bloodGroup],
-              ["Emergency Contact Name", metadata?.emergencyContactName],
-              ["Emergency Contact Phone", metadata?.emergencyContactPhone],
-              ["Permanent Address", metadata?.address],
-            ].filter(([, v]) => v),
-          )
-        : {};
+    const blueExtras = Object.fromEntries(
+      [
+        ["Gender", metadata?.gender],
+        ["Father or Husband Name", metadata?.fatherHusbandName],
+        ["Blood Group", metadata?.bloodGroup],
+        ["Emergency Contact Name", metadata?.emergencyContactName],
+        ["Emergency Contact Phone", metadata?.emergencyContactPhone],
+        ["Permanent Address", metadata?.address],
+      ].filter(([, v]) => v),
+    );
 
     let { error: insertError } = await supabaseAdmin
       .from("user_master")
@@ -685,8 +681,8 @@ async function processAddUserRequest(body, requester) {
     };
   }
 
-  // NEW: optional Blue Collar personal details
-  if (String(body.collarType || "").toUpperCase() === "BLUE") {
+  // Optional personal details (both work types)
+  {
     if (body.gender && !["Male", "Female", "Other"].includes(body.gender)) {
       return {
         statusCode: 400,
