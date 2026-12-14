@@ -231,6 +231,9 @@ type Props = {
     // carried-over) so the parent's KPI cards match the summary strip below.
     // countsAllocated = quantity already allocated in the "Counts" view.
     onPendingTotalChange?: (pending: number, countsAllocated: number) => void;
+    // which sub-view opens first (the Services tab opens "counts" for a
+    // service that only has counts waiting)
+    initialView?: "counts" | "cases";
 };
 
 export default function TodaysAllocationCases({
@@ -241,6 +244,7 @@ export default function TodaysAllocationCases({
     hideHeader = false,
     onCasesChanged,
     onPendingTotalChange,
+    initialView = "cases",
 }: Props) {
     const isMobile = useIsMobile();
     const monthStart = monthStartOf(workDate);
@@ -395,7 +399,7 @@ export default function TodaysAllocationCases({
     const [page, setPage] = useState(1);
     // like Case Register — "Counts" and "Cases" are separate views,
     // only the selected one shows.
-    const [view, setView] = useState<"counts" | "cases">("cases");
+    const [view, setView] = useState<"counts" | "cases">(initialView);
     const [totalCases, setTotalCases] = useState(0);
     const [searchInput, setSearchInput] = useState("");
     const [searchText, setSearchText] = useState("");
@@ -1566,58 +1570,59 @@ export default function TodaysAllocationCases({
             let casePreviewed = 0;
             let countPreviewed = 0;
 
-            // A) cases with case numbers (preview only) — only when the
-            // Cases tab is selected
-            if (view === "cases")
-                try {
-                    const res = await authFetch(`${API_BASE}/api/service-cases/auto-allocate`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            productId,
-                            workDate,
-                            employeeIds: presentIds,
-                            // FIX: only this month's cases (same as the Cases tab),
-                            // so hidden older-month cases don't eat the 10h capacity
-                            workDateFrom: monthStart,
-                            // NEW (10h DAILY LIMIT)
-                            remainingMinutes,
-                            ampMinutes: amp,
-                        }),
+            // A) cases with case numbers (preview only). Runs on EVERY Smart
+            // Allocation, whichever tab is open, so one press handles cases and
+            // counts together. A service with no pending cases is fine: the
+            // counts below are still distributed.
+            try {
+                const res = await authFetch(`${API_BASE}/api/service-cases/auto-allocate`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        productId,
+                        workDate,
+                        employeeIds: presentIds,
+                        // FIX: only this month's cases (same as the Cases tab),
+                        // so hidden older-month cases don't eat the 10h capacity
+                        workDateFrom: monthStart,
+                        // NEW (10h DAILY LIMIT)
+                        remainingMinutes,
+                        ampMinutes: amp,
+                    }),
+                });
+                const json = await res.json();
+                if (res.ok && json.success) {
+                    setAutoResult(json.data);
+                    (json.data?.perEmployee || []).forEach((p: any) => {
+                        extraLoad[p.employeeId] = p.caseCount || 0;
+                        // NEW (10h DAILY LIMIT): what the cases just used up of the
+                        // day is not available to the count-only preview any more
+                        remainingMinutes[p.employeeId] =
+                            (remainingMinutes[p.employeeId] ?? MAX_ALLOC_MINUTES) -
+                            (p.caseCount || 0) * amp;
                     });
-                    const json = await res.json();
-                    if (res.ok && json.success) {
-                        setAutoResult(json.data);
-                        (json.data?.perEmployee || []).forEach((p: any) => {
-                            extraLoad[p.employeeId] = p.caseCount || 0;
-                            // NEW (10h DAILY LIMIT): what the cases just used up of the
-                            // day is not available to the count-only preview any more
-                            remainingMinutes[p.employeeId] =
-                                (remainingMinutes[p.employeeId] ?? MAX_ALLOC_MINUTES) -
-                                (p.caseCount || 0) * amp;
+                    const assignments: { caseId: string; employeeId: string }[] =
+                        json.data?.assignments || [];
+                    setPendingSelection((prev) => {
+                        const next = { ...prev };
+                        assignments.forEach((a) => {
+                            next[a.caseId] = a.employeeId;
                         });
-                        const assignments: { caseId: string; employeeId: string }[] =
-                            json.data?.assignments || [];
-                        setPendingSelection((prev) => {
-                            const next = { ...prev };
-                            assignments.forEach((a) => {
-                                next[a.caseId] = a.employeeId;
-                            });
-                            return next;
-                        });
-                        setAutoPreviewCaseIds(assignments.map((a) => a.caseId));
-                        casePreviewed = assignments.length;
-                        casesMsg = json.message || "";
-                    } else {
-                        throw new Error(json?.message || "Auto allocation failed");
-                    }
-                } catch (e) {
-                    throw e;
+                        return next;
+                    });
+                    setAutoPreviewCaseIds(assignments.map((a) => a.caseId));
+                    casePreviewed = assignments.length;
+                    casesMsg = json.message || "";
+                } else if (!/no pending cases/i.test(String(json?.message || ""))) {
+                    throw new Error(json?.message || "Auto allocation failed");
                 }
+            } catch (e) {
+                throw e;
+            }
 
-            // B) count-only entries (preview only) — only when the Counts
-            // tab is selected
-            if (view === "counts") {
+            // B) count-only entries (preview only). Also runs on every Smart
+            // Allocation (whichever tab is open) when there are counts to give.
+            if (countRows.length > 0) {
                 const cRes = await authFetch(
                     `${API_BASE}/api/service-cases/count-allocations/auto-preview`,
                     {
@@ -1665,6 +1670,14 @@ export default function TodaysAllocationCases({
 
             if (casePreviewed === 0 && countPreviewed === 0) {
                 showToast("Nothing pending to allocate.");
+            } else if (casePreviewed > 0 && countPreviewed > 0) {
+                showToast(
+                    `${casePreviewed} case(s) and ${countPreviewed} count(s) distributed — review and press Allocate to confirm.`
+                );
+            } else if (countPreviewed > 0) {
+                showToast(
+                    `${countPreviewed} count(s) distributed — review and press Allocate to confirm.`
+                );
             } else {
                 showToast(
                     casesMsg || "Distributed — review the boxes and press Allocate to confirm."

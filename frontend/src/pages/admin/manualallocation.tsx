@@ -12,6 +12,7 @@ import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import TodaysAllocationCases from "./todaysallocationcases";
 import TodaysAllocationEmployees from "./todaysallocationemployees";
 import TodaysAllocationHistory from "./todaysallocationhistory";
+import TodaysAllocationServices from "./todaysallocationservices";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const MOBILE_BREAKPOINT = 768;
@@ -490,9 +491,11 @@ export default function ManualAllocation() {
     // (commented out below); "cases" is kept as a valid mainTab value
     // (unreachable via the UI now) in case a separate Cases tab is
     // wanted again later.
-    const [mainTab, setMainTab] = useState<"allocate" | "cases" | "employees" | "history">(
-        "allocate"
-    );
+    const [mainTab, setMainTab] = useState<
+        "allocate" | "cases" | "employees" | "history" | "services"
+    >("allocate");
+    // which sub-view (Cases / Counts) the Allocate tab opens with after "Open" on the Services tab
+    const [allocateInitialView, setAllocateInitialView] = useState<"cases" | "counts">("cases");
     const [caseProductId, setCaseProductId] = useState("");
     const [caseWorkDate, setCaseWorkDate] = useState(todayStr());
 
@@ -1129,6 +1132,18 @@ export default function ManualAllocation() {
                     className="ma-tab-btn"
                     style={{
                         ...styles.mainTabBtn,
+                        ...(mainTab === "services" ? styles.mainTabBtnActive : {}),
+                    }}
+                    onClick={() => setMainTab("services")}
+                >
+                    <i className="ti ti-layout-list" style={{ fontSize: fontSize.md }} />
+                    Services
+                </button>
+                <button
+                    type="button"
+                    className="ma-tab-btn"
+                    style={{
+                        ...styles.mainTabBtn,
                         ...(mainTab === "history" ? styles.mainTabBtnActive : {}),
                     }}
                     onClick={() => setMainTab("history")}
@@ -1171,6 +1186,16 @@ export default function ManualAllocation() {
                 />
             ) : mainTab === "history" ? (
                 <TodaysAllocationHistory />
+            ) : mainTab === "services" ? (
+                <TodaysAllocationServices
+                    workDate={date}
+                    selectedProductId={productId}
+                    onOpen={(id, view) => {
+                        setProductId(id);
+                        setAllocateInitialView(view);
+                        setMainTab("allocate");
+                    }}
+                />
             ) : (
                 <div style={isMobile ? styles.rootMobile : styles.root}>
                     <div style={styles.topBar} />
@@ -1339,6 +1364,7 @@ export default function ManualAllocation() {
                                     workDate={date}
                                     onChangeWorkDate={setDate}
                                     hideHeader
+                                    initialView={allocateInitialView}
                                     onCasesChanged={fetchCaseCountsAgain}
                                     onPendingTotalChange={handlePendingTotalChange}
                                 />
