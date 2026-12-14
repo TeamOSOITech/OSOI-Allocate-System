@@ -231,6 +231,9 @@ type Props = {
     // carried-over) so the parent's KPI cards match the summary strip below.
     // countsAllocated = quantity already allocated in the "Counts" view.
     onPendingTotalChange?: (pending: number, countsAllocated: number) => void;
+    // which sub-view opens first (the Services tab opens "counts" for a
+    // service that only has counts waiting)
+    initialView?: "counts" | "cases";
 };
 
 export default function TodaysAllocationCases({
@@ -241,6 +244,7 @@ export default function TodaysAllocationCases({
     hideHeader = false,
     onCasesChanged,
     onPendingTotalChange,
+    initialView = "cases",
 }: Props) {
     const isMobile = useIsMobile();
     const monthStart = monthStartOf(workDate);
@@ -395,13 +399,7 @@ export default function TodaysAllocationCases({
     const [page, setPage] = useState(1);
     // like Case Register — "Counts" and "Cases" are separate views,
     // only the selected one shows.
-    const [view, setView] = useState<"services" | "counts" | "cases">("cases");
-    // "Services" tab: which services still have work waiting to be allocated
-    // (pending cases + counts not yet given to anyone), for the selected month/date.
-    const [serviceOverview, setServiceOverview] = useState<
-        { id: string; name: string; cases: number; counts: number }[]
-    >([]);
-    const [serviceOverviewLoading, setServiceOverviewLoading] = useState(false);
+    const [view, setView] = useState<"counts" | "cases">(initialView);
     const [totalCases, setTotalCases] = useState(0);
     const [searchInput, setSearchInput] = useState("");
     const [searchText, setSearchText] = useState("");
@@ -762,80 +760,6 @@ export default function TodaysAllocationCases({
     useEffect(() => {
         fetchCaseSummary();
     }, [fetchCaseSummary]);
-
-    // "Services" tab data: pending cases per service (same month / date range as
-    // the Cases tab) + count units nobody has been given yet, for ALL services.
-    const fetchServiceOverview = useCallback(async () => {
-        if (!workDate) return;
-        setServiceOverviewLoading(true);
-        try {
-            const caseBy = new Map<string, number>();
-            const countBy = new Map<string, number>();
-            const names = new Map<string, string>();
-            for (let p = 1; p <= 30; p++) {
-                const params = new URLSearchParams();
-                params.set("page", String(p));
-                params.set("pageSize", "100");
-                params.set("allocationStatus", "PENDING");
-                if (monthStart) params.set("workDateFrom", monthStart);
-                params.set("workDateTo", workDate);
-                const res = await authFetch(`${API_BASE}/api/service-cases?${params.toString()}`);
-                const json = await res.json();
-                if (!res.ok || !json.success) break;
-                const rows: any[] = json.data || [];
-                rows.forEach((r) => {
-                    const id = String(r.productId);
-                    caseBy.set(id, (caseBy.get(id) || 0) + 1);
-                    if (r.productName) names.set(id, r.productName);
-                });
-                const totalPages = json.pagination?.totalPages ?? 1;
-                if (p >= totalPages || rows.length === 0) break;
-            }
-            try {
-                const res = await authFetch(
-                    `${API_BASE}/api/service-cases/count-allocations?workDate=${workDate}`
-                );
-                const json = await res.json();
-                if (res.ok && json.success) {
-                    (json.data || [])
-                        .filter((c: CountRow) => !monthStart || c.workDate >= monthStart)
-                        .forEach((c: CountRow) => {
-                            const n = Math.max(0, Number(c.unallocated) || 0);
-                            if (n <= 0) return;
-                            const id = String(c.productId);
-                            countBy.set(id, (countBy.get(id) || 0) + n);
-                            if (c.productName) names.set(id, c.productName);
-                        });
-                }
-            } catch {
-                /* counts are optional here - the cases part still shows */
-            }
-            const ids = new Set<string>([...caseBy.keys(), ...countBy.keys()]);
-            setServiceOverview(
-                Array.from(ids)
-                    .map((id) => ({
-                        id,
-                        name: names.get(id) || "Service",
-                        cases: caseBy.get(id) || 0,
-                        counts: countBy.get(id) || 0,
-                    }))
-                    .sort(
-                        (a, b) =>
-                            b.cases + b.counts - (a.cases + a.counts) ||
-                            a.name.localeCompare(b.name)
-                    )
-            );
-        } finally {
-            setServiceOverviewLoading(false);
-        }
-    }, [workDate, monthStart]);
-
-    // load only while the Services tab is open; reload after anything is allocated
-    // (the pending numbers change) or the date changes
-    useEffect(() => {
-        if (view !== "services") return;
-        void fetchServiceOverview();
-    }, [view, fetchServiceOverview, caseSummary.monthPending, countRows]);
 
     useEffect(() => {
         fetchAllCases();
@@ -2204,20 +2128,6 @@ export default function TodaysAllocationCases({
                         type="button"
                         style={{
                             ...styles.viewToggleBtn,
-                            ...(view === "services" ? styles.viewToggleBtnActive : {}),
-                        }}
-                        onClick={() => setView("services")}
-                        title="See which services have cases / counts waiting"
-                    >
-                        Services
-                        {view === "services" && !serviceOverviewLoading
-                            ? ` (${serviceOverview.length})`
-                            : ""}
-                    </button>
-                    <button
-                        type="button"
-                        style={{
-                            ...styles.viewToggleBtn,
                             ...(view === "counts" ? styles.viewToggleBtnActive : {}),
                         }}
                         onClick={() => setView("counts")}
@@ -2235,95 +2145,6 @@ export default function TodaysAllocationCases({
                         Cases ({totalCases})
                     </button>
                 </div>
-
-                {/* ============ SERVICES: where is work waiting? ============ */}
-                {view === "services" && (
-                    <div style={styles.tableCard}>
-                        <div style={styles.sectionTitleRow}>
-                            <span style={styles.sectionTitle}>Services with work waiting</span>
-                            <span style={styles.countPill}>
-                                {serviceOverview.reduce((t, r) => t + r.cases + r.counts, 0)}{" "}
-                                waiting
-                            </span>
-                        </div>
-                        <div style={styles.tableScroll}>
-                            {serviceOverviewLoading && serviceOverview.length === 0 ? (
-                                <div style={styles.emptyNote}>Loading services…</div>
-                            ) : serviceOverview.length === 0 ? (
-                                <div style={styles.emptyNote}>
-                                    No service has cases or counts waiting to be allocated.
-                                </div>
-                            ) : (
-                                <div style={{ display: "flex", flexDirection: "column" }}>
-                                    {serviceOverview.map((r) => {
-                                        const isSelected = String(productId) === r.id;
-                                        const name =
-                                            products.find((p) => String(p.id) === r.id)
-                                                ?.product_name || r.name;
-                                        return (
-                                            <div
-                                                key={r.id}
-                                                style={{
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    gap: 12,
-                                                    flexWrap: "wrap",
-                                                    padding: "12px 18px",
-                                                    borderTop: "1px solid #f1f1f5",
-                                                    background: isSelected ? "#F4F7FE" : "#fff",
-                                                }}
-                                            >
-                                                <span
-                                                    style={{
-                                                        flex: 1,
-                                                        minWidth: 160,
-                                                        fontWeight: 600,
-                                                        color: "#17181C",
-                                                    }}
-                                                >
-                                                    {name}
-                                                    {isSelected && (
-                                                        <span
-                                                            style={{
-                                                                ...styles.smallMutedText,
-                                                                marginLeft: 8,
-                                                            }}
-                                                        >
-                                                            selected
-                                                        </span>
-                                                    )}
-                                                </span>
-                                                <span style={styles.smallMutedText}>
-                                                    Cases{" "}
-                                                    <strong style={{ color: "#17181C" }}>
-                                                        {r.cases}
-                                                    </strong>
-                                                </span>
-                                                <span style={styles.smallMutedText}>
-                                                    Counts{" "}
-                                                    <strong style={{ color: "#17181C" }}>
-                                                        {r.counts}
-                                                    </strong>
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    style={styles.viewToggleBtn}
-                                                    onClick={() => {
-                                                        onChangeProductId(r.id);
-                                                        // open the part that has work: cases first, else counts
-                                                        setView(r.cases > 0 ? "cases" : "counts");
-                                                    }}
-                                                >
-                                                    Open
-                                                </button>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                )}
 
                 {/* ============ B) COUNT-ONLY ENTRIES ============ */}
                 {view === "counts" && (
