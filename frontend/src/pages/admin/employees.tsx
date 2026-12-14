@@ -5,7 +5,6 @@ import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import { authFetch } from "../../utils/authFetch";
 import { useRoleLabels } from "../../context/roleLabelsContext";
 import MyPendingApprovals from "../../components/mypendingapprovals";
-import { useCollarMode } from "../../context/collarmode";
 import { canBeReportingManager } from "../../utils/reportingHierarchy";
 //import Sidebar from "../../components/sidebar";
 
@@ -128,6 +127,7 @@ function useIsMobile() {
 type EntityStatus = "Active" | "Inactive";
 
 type Employee = {
+    collarType?: "WHITE" | "BLUE";
     id: number;
     employeeCode: string;
     name: string;
@@ -288,10 +288,29 @@ const GLOBAL_CSS = `
 }
 `;
 
+// The list holds both work types, so agent-based people are marked.
+function AgentBadge() {
+    return (
+        <span
+            style={{
+                display: "inline-block",
+                marginLeft: 6,
+                padding: "1px 8px",
+                borderRadius: 999,
+                background: "#E0E7FF",
+                color: "#4338CA",
+                fontSize: 11,
+                fontWeight: 700,
+                verticalAlign: "middle",
+            }}
+        >
+            Agent
+        </span>
+    );
+}
+
 export default function Employees() {
     const isMobile = useIsMobile();
-    // Only the people of the mode picked on Home (White / Blue Collar).
-    const { mode: collarMode } = useCollarMode();
     //const [sidebarOpen, setSidebarOpen] = useState(false);
 
     // Custom org-specific role display names — see
@@ -566,7 +585,7 @@ export default function Employees() {
         setLoading(true);
         setError("");
         try {
-            const res = await authFetch(`${apiBase}/api/employees?collar=${collarMode}`, {
+            const res = await authFetch(`${apiBase}/api/employees?collar=ALL`, {
                 cache: "no-store",
             });
             if (!res.ok) throw new Error("Failed to load employees");
@@ -607,7 +626,7 @@ export default function Employees() {
     useEffect(() => {
         fetchEmployees();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [collarMode]);
+    }, []);
 
     useEffect(() => {
         fetchTeams();
@@ -1520,6 +1539,9 @@ export default function Employees() {
                                                             >
                                                                 <span style={styles.tdNameText}>
                                                                     {emp.name}
+                                                                    {emp.collarType === "BLUE" && (
+                                                                        <AgentBadge />
+                                                                    )}
                                                                 </span>
                                                                 <span style={styles.tdMuted}>
                                                                     {emp.designation}
@@ -1733,6 +1755,7 @@ export default function Employees() {
 
                                                 <div style={styles.cardNameBlock}>
                                                     <span style={styles.cardName}>{emp.name}</span>
+                                                    {emp.collarType === "BLUE" && <AgentBadge />}
                                                     <span style={styles.cardDesignation}>
                                                         {emp.designation}
                                                     </span>

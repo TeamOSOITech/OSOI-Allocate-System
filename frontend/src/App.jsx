@@ -32,7 +32,7 @@ const Products = lazy(() => import("./pages/admin/products"));
 const DailyWork = lazy(() => import("./pages/admin/dailywork"));
 const AddUser = lazy(() => import("./pages/admin/adduser"));
 const Clients = lazy(() => import("./pages/admin/clients"));
-const Employees = lazy(() => import("./pages/admin/employees"));
+const Employees = lazy(() => import("./pages/admin/employeeshub"));
 const ManualAllocation = lazy(() => import("./pages/admin/manualallocation"));
 // NEW: redesigned self-service allocation for Team Member / Vertical
 // Head — same route as ManualAllocation, different component (see

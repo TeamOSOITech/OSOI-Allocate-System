@@ -3,6 +3,7 @@ import { authFetch } from "../../utils/authFetch";
 import type { CSSProperties } from "react";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import MyPendingApprovals from "../../components/mypendingapprovals";
+import DutyPicker from "../../components/dutypicker";
 import { useOrgSettings } from "../../context/orgsettings";
 
 const MOBILE_BREAKPOINT = 768;
@@ -49,6 +50,9 @@ type Product = {
     has_case_number?: boolean;
     // NEW: Active / Inactive. Missing on older rows = Active.
     status?: "Active" | "Inactive";
+    // Full Day service: saved as 8 hours + this flag, with its duties.
+    is_full_day?: boolean;
+    duties?: string[];
     created_at?: string;
     updated_at?: string;
     // Stamped by the backend (see products.controller.js's
@@ -76,6 +80,7 @@ type ProductForm = {
     teams: string[];
     has_case_number: boolean;
     status: "Active" | "Inactive";
+    duties: string[];
 };
 
 const emptyForm: ProductForm = {
@@ -85,7 +90,23 @@ const emptyForm: ProductForm = {
     teams: [],
     has_case_number: true,
     status: "Active",
+    duties: [],
 };
+
+// A full day counts as 8 hours, so allocation and report time totals keep working.
+const FULL_DAY_HOURS = "8";
+
+// "full_day" exists only in the form; the API gets hours + is_full_day.
+function toPayload(form: ProductForm) {
+    const full = form.time_unit === "full_day";
+    return {
+        ...form,
+        time_taken: full ? FULL_DAY_HOURS : form.time_taken,
+        time_unit: full ? "hours" : form.time_unit,
+        is_full_day: full,
+        duties: full ? form.duties : [],
+    };
+}
 
 // Shape returned by GET /api/teams — same shape used on the Employees
 // page's Team dropdown.
@@ -140,7 +161,8 @@ function getAvatarColors(name: string) {
 
 // Formats a time value with its unit for display, e.g. "20 min" / "2 hr".
 // Falls back to "—" when either piece is missing.
-function formatTimeTaken(value?: string | number | null, unit?: string | null) {
+function formatTimeTaken(value?: string | number | null, unit?: string | null, fullDay?: boolean) {
+    if (fullDay) return "Full Day";
     if (value === null || value === undefined || value === "") return "—";
     const unitLabel = unit === "hours" ? "hr" : unit === "minutes" ? "min" : "";
     return unitLabel ? `${value} ${unitLabel}` : `${value}`;
@@ -501,7 +523,7 @@ const Products = () => {
             return;
         }
         if (!addForm.time_unit) {
-            setAddError("Please select a unit (Minutes or Hours) for Time Taken.");
+            setAddError("Please select a unit (Minutes, Hours or Full Day) for Time Taken.");
             return;
         }
 
@@ -511,7 +533,9 @@ const Products = () => {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(
-                    caseNumberRequired ? addForm : { ...addForm, has_case_number: false }
+                    caseNumberRequired
+                        ? toPayload(addForm)
+                        : { ...toPayload(addForm), has_case_number: false }
                 ),
             });
             const json = await res.json();
@@ -546,7 +570,8 @@ const Products = () => {
         setEditForm({
             product_name: product.product_name || "",
             time_taken: product.time_taken || "",
-            time_unit: product.time_unit || "",
+            time_unit: product.is_full_day ? "full_day" : product.time_unit || "",
+            duties: product.duties || [],
             teams: product.teams || [],
             has_case_number: product.has_case_number !== false,
             status: product.status === "Inactive" ? "Inactive" : "Active",
@@ -568,7 +593,7 @@ const Products = () => {
             return;
         }
         if (!editForm.time_unit) {
-            setEditError("Please select a unit (Minutes or Hours) for Time Taken.");
+            setEditError("Please select a unit (Minutes, Hours or Full Day) for Time Taken.");
             return;
         }
 
@@ -579,8 +604,8 @@ const Products = () => {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(
                     caseNumberRequired
-                        ? editForm
-                        : (({ has_case_number: _omit, ...rest }) => rest)(editForm)
+                        ? toPayload(editForm)
+                        : (({ has_case_number: _omit, ...rest }) => rest)(toPayload(editForm))
                 ),
             });
             const json = await res.json();
@@ -911,11 +936,12 @@ const Products = () => {
                 <div style={{ display: "flex", gap: 8 }}>
                     <input
                         style={{ ...styles.formInput, flex: 1 }}
-                        value={formState.time_taken}
+                        disabled={formState.time_unit === "full_day"}
+                        value={formState.time_unit === "full_day" ? "" : formState.time_taken}
                         onChange={(e) =>
                             setFormState((prev) => ({ ...prev, time_taken: e.target.value }))
                         }
-                        placeholder="e.g. 20"
+                        placeholder={formState.time_unit === "full_day" ? "8 hours" : "e.g. 20"}
                         type="number"
                         min="0"
                     />
@@ -932,6 +958,7 @@ const Products = () => {
                         </option>
                         <option value="minutes">Minutes</option>
                         <option value="hours">Hours</option>
+                        <option value="full_day">Full Day</option>
                     </select>
                 </div>
             </div>
@@ -1126,6 +1153,18 @@ const Products = () => {
                     </>
                 )}
             </div>
+
+            {/* Duties — only for Full Day services */}
+            {formState.time_unit === "full_day" && (
+                <div style={{ gridColumn: "1 / -1" }}>
+                    <label style={styles.formLabel}>Duties</label>
+                    <DutyPicker
+                        value={formState.duties}
+                        onChange={(duties) => setFormState((prev) => ({ ...prev, duties }))}
+                        inputStyle={styles.formInput}
+                    />
+                </div>
+            )}
         </>
     );
 
@@ -1546,7 +1585,8 @@ const Products = () => {
                                                             />
                                                             {formatTimeTaken(
                                                                 p.time_taken,
-                                                                p.time_unit
+                                                                p.time_unit,
+                                                                p.is_full_day
                                                             )}
                                                         </span>
                                                     </td>
@@ -1679,8 +1719,37 @@ const Products = () => {
                                                         style={styles.cardInfoIcon}
                                                     />
                                                     <span style={styles.cardSimpleInfoValue}>
-                                                        {formatTimeTaken(p.time_taken, p.time_unit)}
+                                                        {formatTimeTaken(
+                                                            p.time_taken,
+                                                            p.time_unit,
+                                                            p.is_full_day
+                                                        )}
                                                     </span>
+                                                    {p.is_full_day &&
+                                                        p.duties &&
+                                                        p.duties.length > 0 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setViewDetails(p)}
+                                                                title={p.duties.join(", ")}
+                                                                style={{
+                                                                    border: "none",
+                                                                    cursor: "pointer",
+                                                                    padding: "0 8px",
+                                                                    lineHeight: "18px",
+                                                                    borderRadius: 999,
+                                                                    fontSize: 12,
+                                                                    fontWeight: 700,
+                                                                    background: `${avatar.solid}1A`,
+                                                                    color: avatar.solid,
+                                                                }}
+                                                            >
+                                                                {p.duties.length}{" "}
+                                                                {p.duties.length === 1
+                                                                    ? "duty"
+                                                                    : "duties"}
+                                                            </button>
+                                                        )}
                                                 </div>
                                                 {p.teams && p.teams.length > 0 && (
                                                     <div
@@ -1735,6 +1804,9 @@ const Products = () => {
                                                     background: `${avatar.solid}14`,
                                                     color: avatar.solid,
                                                     boxShadow: "none",
+                                                    // same height on every card, pinned to the bottom
+                                                    flex: "none",
+                                                    marginTop: "auto",
                                                 }}
                                                 onClick={() => setViewDetails(p)}
                                             >
@@ -1774,7 +1846,11 @@ const Products = () => {
                             <div style={styles.detailsRow}>
                                 <span style={styles.detailsLabel}>Time Taken</span>
                                 <span style={styles.detailsValue}>
-                                    {formatTimeTaken(viewDetails.time_taken, viewDetails.time_unit)}
+                                    {formatTimeTaken(
+                                        viewDetails.time_taken,
+                                        viewDetails.time_unit,
+                                        viewDetails.is_full_day
+                                    )}
                                 </span>
                             </div>
 
@@ -1802,6 +1878,15 @@ const Products = () => {
                                         : "—"}
                                 </span>
                             </div>
+
+                            {viewDetails.is_full_day && (
+                                <div style={styles.detailsRow}>
+                                    <span style={styles.detailsLabel}>Duties</span>
+                                    <span style={styles.detailsValue}>
+                                        {viewDetails.duties?.join(", ") || "—"}
+                                    </span>
+                                </div>
+                            )}
 
                             <div style={styles.detailsModalFooter}>
                                 {canEditDelete && isPendingCreate(viewDetails) && (

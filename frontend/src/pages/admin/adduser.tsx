@@ -20,8 +20,8 @@ import HrDetailsModal, {
 
 const MOBILE_BREAKPOINT = 768;
 
-// Only these roles see the "HR Details" section on this form (PAN, Aadhaar,
-// PF/ESI ...), and only in Blue Collar mode (see canEditHr). Keep in sync with HR_ALLOWED_ROLES in
+// Only these roles see the optional "HR Details" section on this form (PAN,
+// Aadhaar, PF/ESI ...). Keep in sync with HR_ALLOWED_ROLES in
 // backend/src/modules/users/hrDetails.js — the backend is the real check.
 const HR_ALLOWED_ROLES = ["SUPER_ADMIN"];
 
@@ -294,9 +294,12 @@ const BULK_REQUIRED_FIELDS: (keyof ReturnType<typeof mapBulkRow>)[] = [
 ];
 
 export default function AddUser() {
-    // White Collar (service-based) vs Blue Collar (manpower-based): whoever
-    // is added here belongs to the mode currently selected on Home.
-    const { mode: collarMode, isBlue } = useCollarMode();
+    // One form for service-based (WHITE) and agent-based (BLUE) people. The
+    // Work Type field starts on the mode selected on Home.
+    const { mode: collarMode } = useCollarMode();
+    const [workType, setWorkType] = useState(collarMode);
+    useEffect(() => setWorkType(collarMode), [collarMode]);
+    const isAgent = workType === "BLUE";
     const [blueLocations, setBlueLocations] = useState<
         { id: string; name: string; employeeCount?: number }[]
     >([]);
@@ -307,7 +310,6 @@ export default function AddUser() {
     const [locModalSaving, setLocModalSaving] = useState(false);
     const [locModalError, setLocModalError] = useState("");
     useEffect(() => {
-        if (!isBlue) return;
         let cancelled = false;
         (async () => {
             try {
@@ -323,7 +325,7 @@ export default function AddUser() {
         return () => {
             cancelled = true;
         };
-    }, [isBlue]);
+    }, []);
     const navigate = useNavigate();
     const isMobile = useIsMobile();
     const { colors: BRAND } = useTheme();
@@ -515,11 +517,8 @@ export default function AddUser() {
     };
 
     const currentUser = getCurrentUser();
-    // HR Details: Super Admin only, and for now ONLY on the Blue Collar
-    // (manpower) form - hidden on the White Collar (service-based) form. This one
-    // flag also controls the popup and whether hrDetails is sent on save, so
-    // nothing typed in Blue mode can leak into a White Collar user.
-    const canEditHr = isBlue && HR_ALLOWED_ROLES.includes(currentUser?.role || "");
+    // HR Details: Super Admin only, optional, for both work types.
+    const canEditHr = HR_ALLOWED_ROLES.includes(currentUser?.role || "");
     const assignableForCurrentUser = ASSIGNABLE_ROLES_BY_CREATOR[currentUser?.role || ""] ?? [];
 
     // FIX: was a `useState` seeded once at mount, so if the org's custom
@@ -552,12 +551,12 @@ export default function AddUser() {
                 // anyone senior (incl. admins from the White side and Vertical
                 // Heads), so look across both worlds.
                 const res = await authFetch(
-                    `${import.meta.env.VITE_API_URL}/api/employees?collar=${isBlue ? "ALL" : "WHITE"}`,
+                    `${import.meta.env.VITE_API_URL}/api/employees?collar=${isAgent ? "ALL" : "WHITE"}`,
                     { cache: "no-store" }
                 );
                 if (!res.ok) throw new Error("Failed to load Reporting Managers");
                 const all = await res.json();
-                const managerRoles = isBlue
+                const managerRoles = isAgent
                     ? [...REPORTING_MANAGER_ROLES, "VERTICAL_HEAD"]
                     : REPORTING_MANAGER_ROLES;
                 setManagerUsers(
@@ -575,7 +574,7 @@ export default function AddUser() {
             }
         };
         fetchReportingManagers();
-    }, [isBlue]);
+    }, [isAgent]);
 
     // Final dropdown list: real managers first, then custom ones, de-duplicated
     // by email (case-insensitive) and sorted by name.
@@ -1015,20 +1014,16 @@ export default function AddUser() {
 
     const handleRegister = async () => {
         const missing = validateRequired();
-        // NEW: Blue Collar people must have a Location (it decides which
+        // Agent-based people must have a Location (it decides which
         // services they see)
-        if (missing.length > 0 || (isBlue && !blueLocationId)) {
+        if (missing.length > 0 || (isAgent && !blueLocationId)) {
             setShowFieldErrors(true);
             setError("Please fill all required fields.");
             return;
         }
 
         // NEW: emergency phone, when given, must be 10 digits
-        if (
-            isBlue &&
-            formData.emergencyContactPhone &&
-            !/^\d{10}$/.test(formData.emergencyContactPhone)
-        ) {
+        if (formData.emergencyContactPhone && !/^\d{10}$/.test(formData.emergencyContactPhone)) {
             setError("Emergency contact phone must be exactly 10 digits.");
             return;
         }
@@ -1081,8 +1076,8 @@ export default function AddUser() {
                     password: passwordToSend,
                     firstName,
                     lastName,
-                    collarType: collarMode,
-                    locationId: isBlue ? blueLocationId || null : null,
+                    collarType: workType,
+                    locationId: blueLocationId || null,
                     // only sent when this user may fill it AND something is filled
                     ...(canEditHr && hrFilledCount > 0 ? { hrDetails } : {}),
                 }),
@@ -1193,24 +1188,20 @@ export default function AddUser() {
                                     Register a new Team, Department or Role without creating a user
                                 </span>
                             </span>
-                            {isBlue && (
-                                <span className="au-tooltip-wrap">
-                                    <button
-                                        style={styles.addTeamBtnMobile}
-                                        onClick={() => setShowLocationsModal(true)}
-                                        type="button"
-                                        aria-label="Locations"
-                                    >
-                                        <i
-                                            className="ti ti-map-pin"
-                                            style={{ fontSize: fontSize.md }}
-                                        />
-                                    </button>
-                                    <span className="au-tooltip-bubble">
-                                        Add or remove locations
-                                    </span>
-                                </span>
-                            )}
+                            <span className="au-tooltip-wrap">
+                                <button
+                                    style={styles.addTeamBtnMobile}
+                                    onClick={() => setShowLocationsModal(true)}
+                                    type="button"
+                                    aria-label="Locations"
+                                >
+                                    <i
+                                        className="ti ti-map-pin"
+                                        style={{ fontSize: fontSize.md }}
+                                    />
+                                </button>
+                                <span className="au-tooltip-bubble">Add or remove locations</span>
+                            </span>
                             <span className="au-tooltip-wrap">
                                 <button
                                     style={styles.templateBtnMobile}
@@ -1271,24 +1262,22 @@ export default function AddUser() {
                                             a user
                                         </span>
                                     </span>
-                                    {isBlue && (
-                                        <span className="au-tooltip-wrap">
-                                            <button
-                                                style={styles.addTeamBtn}
-                                                onClick={() => setShowLocationsModal(true)}
-                                                type="button"
-                                            >
-                                                <i
-                                                    className="ti ti-map-pin"
-                                                    style={{ fontSize: fontSize.md }}
-                                                />
-                                                Locations
-                                            </button>
-                                            <span className="au-tooltip-bubble">
-                                                Add or remove the places your people work at
-                                            </span>
+                                    <span className="au-tooltip-wrap">
+                                        <button
+                                            style={styles.addTeamBtn}
+                                            onClick={() => setShowLocationsModal(true)}
+                                            type="button"
+                                        >
+                                            <i
+                                                className="ti ti-map-pin"
+                                                style={{ fontSize: fontSize.md }}
+                                            />
+                                            Locations
+                                        </button>
+                                        <span className="au-tooltip-bubble">
+                                            Add or remove the places your people work at
                                         </span>
-                                    )}
+                                    </span>
                                     <span className="au-tooltip-wrap">
                                         <button
                                             style={styles.templateBtn}
@@ -1401,7 +1390,7 @@ export default function AddUser() {
                                     </div>
                                     <div>
                                         <label style={labelStyle("designation")}>
-                                            {isBlue
+                                            {isAgent
                                                 ? "Role / Designation * (e.g. Office Boy)"
                                                 : "Designation *"}
                                         </label>
@@ -1484,6 +1473,26 @@ export default function AddUser() {
                             </div>
                             <div style={styles.sectionBody}>
                                 <div style={isMobile ? styles.gridMobile : styles.grid}>
+                                    <div>
+                                        <label style={{ ...styles.label, ...styles.labelRequired }}>
+                                            Work Type *
+                                        </label>
+                                        <select
+                                            style={styles.input}
+                                            value={workType}
+                                            onChange={(e) => {
+                                                setWorkType(e.target.value as typeof workType);
+                                                // the manager list differs per work type
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    reportingManager: "",
+                                                }));
+                                            }}
+                                        >
+                                            <option value="WHITE">Service based</option>
+                                            <option value="BLUE">Agent based</option>
+                                        </select>
+                                    </div>
                                     <div>
                                         <label style={labelStyle("role")}>Role *</label>
                                         <select
@@ -1623,51 +1632,52 @@ export default function AddUser() {
                                             }}
                                         />
                                     </div>
-                                    {isBlue && (
-                                        <div>
-                                            <label
-                                                style={{ ...styles.label, ...styles.labelRequired }}
-                                            >
-                                                Location (where they work) *
-                                            </label>
-                                            <select
+                                    <div>
+                                        <label
+                                            style={{
+                                                ...styles.label,
+                                                ...(isAgent ? styles.labelRequired : {}),
+                                            }}
+                                        >
+                                            Location (where they work){isAgent ? " *" : ""}
+                                        </label>
+                                        <select
+                                            style={{
+                                                ...styles.input,
+                                                ...(showFieldErrors && isAgent && !blueLocationId
+                                                    ? {
+                                                          border: "1px solid #dc2626",
+                                                          background: "#fff5f5",
+                                                      }
+                                                    : {}),
+                                            }}
+                                            value={blueLocationId}
+                                            onChange={(e) => setBlueLocationId(e.target.value)}
+                                        >
+                                            <option value="">Select Location</option>
+                                            {blueLocations.map((l) => (
+                                                <option key={l.id} value={l.id}>
+                                                    {l.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <InlineAddOption
+                                            styles={styles}
+                                            placeholder="e.g. Gurugram Warehouse"
+                                            onAdd={addBlueLocation}
+                                        />
+                                        {blueLocations.length === 0 && (
+                                            <div
                                                 style={{
-                                                    ...styles.input,
-                                                    ...(showFieldErrors && !blueLocationId
-                                                        ? {
-                                                              border: "1px solid #dc2626",
-                                                              background: "#fff5f5",
-                                                          }
-                                                        : {}),
+                                                    fontSize: 11,
+                                                    color: "#6B7280",
+                                                    marginTop: 4,
                                                 }}
-                                                value={blueLocationId}
-                                                onChange={(e) => setBlueLocationId(e.target.value)}
                                             >
-                                                <option value="">Select Location</option>
-                                                {blueLocations.map((l) => (
-                                                    <option key={l.id} value={l.id}>
-                                                        {l.name}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <InlineAddOption
-                                                styles={styles}
-                                                placeholder="e.g. Gurugram Warehouse"
-                                                onAdd={addBlueLocation}
-                                            />
-                                            {blueLocations.length === 0 && (
-                                                <div
-                                                    style={{
-                                                        fontSize: 11,
-                                                        color: "#6B7280",
-                                                        marginTop: 4,
-                                                    }}
-                                                >
-                                                    No locations yet — use the + button to add one.
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+                                                No locations yet — use the + button to add one.
+                                            </div>
+                                        )}
+                                    </div>
                                     <div>
                                         <label style={labelStyle("dob")}>Date of Birth</label>
                                         <input
@@ -1697,136 +1707,132 @@ export default function AddUser() {
                                             }
                                         />
                                     </div>
-                                    {isBlue && (
-                                        <>
-                                            <div>
-                                                <label style={styles.label}>Gender</label>
-                                                <select
-                                                    style={styles.input}
-                                                    value={formData.gender}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            gender: e.target.value,
-                                                        })
-                                                    }
-                                                >
-                                                    <option value="">Select Gender</option>
-                                                    <option value="Male">Male</option>
-                                                    <option value="Female">Female</option>
-                                                    <option value="Other">Other</option>
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>
-                                                    Father / Husband Name
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    style={styles.input}
-                                                    maxLength={100}
-                                                    value={formData.fatherHusbandName}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            fatherHusbandName: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="e.g. Ramesh Kumar"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>Blood Group</label>
-                                                <select
-                                                    style={styles.input}
-                                                    value={formData.bloodGroup}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            bloodGroup: e.target.value,
-                                                        })
-                                                    }
-                                                >
-                                                    <option value="">Select Blood Group</option>
-                                                    {[
-                                                        "A+",
-                                                        "A-",
-                                                        "B+",
-                                                        "B-",
-                                                        "AB+",
-                                                        "AB-",
-                                                        "O+",
-                                                        "O-",
-                                                    ].map((g) => (
-                                                        <option key={g} value={g}>
-                                                            {g}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>
-                                                    Emergency Contact Person
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    style={styles.input}
-                                                    maxLength={100}
-                                                    value={formData.emergencyContactName}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            emergencyContactName: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="e.g. Sunita Devi"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>
-                                                    Emergency Contact Phone
-                                                </label>
-                                                <input
-                                                    type="tel"
-                                                    inputMode="numeric"
-                                                    style={styles.input}
-                                                    maxLength={10}
-                                                    value={formData.emergencyContactPhone}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            emergencyContactPhone:
-                                                                e.target.value.replace(/\D/g, ""),
-                                                        })
-                                                    }
-                                                    placeholder="e.g. 9876543210"
-                                                />
-                                            </div>
-                                            <div
-                                                style={
-                                                    isMobile ? undefined : { gridColumn: "1 / -1" }
+                                    <>
+                                        <div>
+                                            <label style={styles.label}>Gender</label>
+                                            <select
+                                                style={styles.input}
+                                                value={formData.gender}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        gender: e.target.value,
+                                                    })
                                                 }
                                             >
-                                                <label style={styles.label}>Address</label>
-                                                <textarea
-                                                    style={{
-                                                        ...styles.input,
-                                                        minHeight: 70,
-                                                        resize: "vertical",
-                                                    }}
-                                                    maxLength={300}
-                                                    value={formData.address}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            address: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="House / street, area, city, PIN"
-                                                />
-                                            </div>
-                                        </>
-                                    )}
+                                                <option value="">Select Gender</option>
+                                                <option value="Male">Male</option>
+                                                <option value="Female">Female</option>
+                                                <option value="Other">Other</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>
+                                                Father / Husband Name
+                                            </label>
+                                            <input
+                                                type="text"
+                                                style={styles.input}
+                                                maxLength={100}
+                                                value={formData.fatherHusbandName}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        fatherHusbandName: e.target.value,
+                                                    })
+                                                }
+                                                placeholder="e.g. Ramesh Kumar"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>Blood Group</label>
+                                            <select
+                                                style={styles.input}
+                                                value={formData.bloodGroup}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        bloodGroup: e.target.value,
+                                                    })
+                                                }
+                                            >
+                                                <option value="">Select Blood Group</option>
+                                                {[
+                                                    "A+",
+                                                    "A-",
+                                                    "B+",
+                                                    "B-",
+                                                    "AB+",
+                                                    "AB-",
+                                                    "O+",
+                                                    "O-",
+                                                ].map((g) => (
+                                                    <option key={g} value={g}>
+                                                        {g}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>
+                                                Emergency Contact Person
+                                            </label>
+                                            <input
+                                                type="text"
+                                                style={styles.input}
+                                                maxLength={100}
+                                                value={formData.emergencyContactName}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        emergencyContactName: e.target.value,
+                                                    })
+                                                }
+                                                placeholder="e.g. Sunita Devi"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>
+                                                Emergency Contact Phone
+                                            </label>
+                                            <input
+                                                type="tel"
+                                                inputMode="numeric"
+                                                style={styles.input}
+                                                maxLength={10}
+                                                value={formData.emergencyContactPhone}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        emergencyContactPhone:
+                                                            e.target.value.replace(/\D/g, ""),
+                                                    })
+                                                }
+                                                placeholder="e.g. 9876543210"
+                                            />
+                                        </div>
+                                        <div
+                                            style={isMobile ? undefined : { gridColumn: "1 / -1" }}
+                                        >
+                                            <label style={styles.label}>Address</label>
+                                            <textarea
+                                                style={{
+                                                    ...styles.input,
+                                                    minHeight: 70,
+                                                    resize: "vertical",
+                                                }}
+                                                maxLength={300}
+                                                value={formData.address}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        address: e.target.value,
+                                                    })
+                                                }
+                                                placeholder="House / street, area, city, PIN"
+                                            />
+                                        </div>
+                                    </>
                                 </div>
                             </div>
 
@@ -2240,7 +2246,7 @@ export default function AddUser() {
                     </div>
                 )}
 
-                {isBlue && showLocationsModal && (
+                {showLocationsModal && (
                     <div style={styles.overlay}>
                         <div style={styles.addTeamModal} onClick={(e) => e.stopPropagation()}>
                             <div style={styles.bulkModalHeader}>
