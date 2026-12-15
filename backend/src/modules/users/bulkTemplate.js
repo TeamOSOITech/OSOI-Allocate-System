@@ -7,24 +7,49 @@
 // validation, so nothing was validated. Same exceljs helpers the Client /
 // Subclient / Service-case templates use.
 //
+// Columns = every field of the Add User form (service based):
+//   A-L   Full Name ... Role (the required core fields)
+//   M-S   Location, Gender, Father or Husband Name, Blood Group,
+//         Emergency Contact Name / Phone, Address            (all optional)
+//   T..   every "HR Details" field - Super Admin only, same rule as the
+//         Add User form (HR_FIELDS in hrDetails.js is the single source)
+//
 //   Role               -> only roles THIS requester may assign (hard stop),
 //                         shown with the org's CUSTOM names (same labels the
 //                         Add User page dropdown shows, e.g. "Employee")
 //   Teams              -> org teams (hard stop)
 //   Reporting Manager  -> org user emails + added managers (hard stop)
+//   Location           -> org locations (hard stop)
+//   Gender / Blood Group / Marital Status -> fixed dropdowns (hard stop)
 //   Department / Designation -> org values, but WARNING only (typing a new
 //                         one is allowed - bulk upload accepts new values)
-//   Email / Contact Number / DOB (18+) / DOJ -> format checks
+//   Email / Contact Number / DOB (18+) / dates -> format checks
 const ExcelJS = require("exceljs");
 const supabase = require("../../config/supabaseClient");
 const { ASSIGNABLE_ROLES } = require("../../config/permissions");
 const { getOrgRoleLabels } = require("../../utils/roleLabelsLookup");
 const { getAllTeams } = require("../teams/teams.service");
+const { HR_FIELDS, canEditHrDetails } = require("./hrDetails");
 const {
   applyColumnValidation,
   addRangeListValidation,
+  addInlineListValidation,
   addEmailValidation,
 } = require("../../utils/excelValidation");
+
+const GENDERS = ["Male", "Female", "Other"];
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+
+// 1-based column index -> A, B, ... Z, AA, AB ...
+const colLetter = (n) => {
+  let s = "";
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+};
 
 const clean = (v) => String(v || "").trim();
 const uniqSorted = (arr) =>
@@ -33,7 +58,7 @@ const uniqSorted = (arr) =>
   );
 
 async function loadLists(orgId) {
-  const [dep, des, rm, um, teams] = await Promise.all([
+  const [dep, des, rm, um, teams, locs] = await Promise.all([
     supabase.from("departments").select("name").eq("organization_id", orgId),
     supabase.from("designations").select("name").eq("organization_id", orgId),
     supabase
@@ -45,6 +70,7 @@ async function loadLists(orgId) {
       .select('"Email","Department","Designation"')
       .eq("organization_id", orgId),
     getAllTeams(orgId),
+    supabase.from("blue_locations").select("name").eq("organization_id", orgId),
   ]);
   const users = um.data || [];
   return {
@@ -63,6 +89,8 @@ async function loadLists(orgId) {
     teams: uniqSorted(
       (teams || []).map((t) => (typeof t === "string" ? t : t.name)),
     ),
+    // if the locations table is missing/empty there is simply no dropdown
+    locations: uniqSorted((locs?.data || []).map((r) => r.name)),
   };
 }
 
@@ -82,9 +110,10 @@ async function downloadBulkUserTemplate(req, res) {
       ? roleLabels.TEAM_MEMBER
       : roles[0] || "";
 
-    const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet("Users");
-    ws.columns = [
+    // HR Details: Super Admin only (same rule as the Add User form).
+    const withHr = canEditHrDetails(req.user.role);
+
+    const baseColumns = [
       { header: "Full Name", key: "n", width: 22 }, // A
       { header: "Email", key: "e", width: 30 }, // B
       { header: "Contact Number", key: "c", width: 16 }, // C
@@ -97,22 +126,58 @@ async function downloadBulkUserTemplate(req, res) {
       { header: "Teams", key: "t", width: 18 }, // J
       { header: "Password", key: "p", width: 16 }, // K
       { header: "Role", key: "r", width: 18 }, // L
+      // ---- optional, same as the Add User form ----
+      { header: "Location", key: "loc", width: 20 }, // M
+      { header: "Gender", key: "g", width: 12 }, // N
+      { header: "Father or Husband Name", key: "fh", width: 24 }, // O
+      { header: "Blood Group", key: "bg", width: 13 }, // P
+      { header: "Emergency Contact Name", key: "ecn", width: 24 }, // Q
+      { header: "Emergency Contact Phone", key: "ecp", width: 22 }, // R
+      { header: "Address", key: "adr", width: 34 }, // S
     ];
-    ws.getRow(1).eachCell((cell) => {
+    // HR columns come right after Address. Header text == HR_FIELDS label
+    // (the upload maps them back by that exact text).
+    const hrColumns = withHr
+      ? Object.entries(HR_FIELDS).map(([k, def]) => ({
+          header: def.label,
+          key: `hr_${k}`,
+          width: Math.max(16, def.label.length + 4),
+          hrKey: k,
+          def,
+        }))
+      : [];
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Users");
+    ws.columns = [
+      ...baseColumns,
+      ...hrColumns.map(({ hrKey, def, ...c }) => c),
+    ];
+
+    const HR_START = baseColumns.length + 1; // 20 -> "T"
+    const hrLetter = (k) =>
+      colLetter(HR_START + hrColumns.findIndex((c) => c.hrKey === k));
+
+    ws.getRow(1).eachCell((cell, colNumber) => {
       cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
       cell.fill = {
         type: "pattern",
         pattern: "solid",
-        fgColor: { argb: "FF2F5597" },
+        // optional columns get a lighter header so required ones stand out
+        fgColor: { argb: colNumber <= 12 ? "FF2F5597" : "FF5B7DB8" },
       };
     });
     ws.views = [{ state: "frozen", ySplit: 1 }];
 
     // text format for phone / ids / password, date format for the dates
-    ["C", "D", "K"].forEach((c) => (ws.getColumn(c).numFmt = "@"));
+    ["C", "D", "K", "R"].forEach((c) => (ws.getColumn(c).numFmt = "@"));
     ["G", "H"].forEach((c) => (ws.getColumn(c).numFmt = "yyyy-mm-dd"));
+    hrColumns.forEach(({ hrKey, def }) => {
+      const L = hrLetter(hrKey);
+      ws.getColumn(L).numFmt = def.type === "date" ? "yyyy-mm-dd" : "@";
+    });
 
-    ws.addRow({
+    const sample = {
       n: "John Doe",
       e: "john.doe@company.com",
       c: "9876543210",
@@ -125,13 +190,23 @@ async function downloadBulkUserTemplate(req, res) {
       t: lists.teams[0] || "Tech",
       p: "",
       r: defaultRole,
-    });
+      loc: lists.locations[0] || "",
+      g: "Male",
+      fh: "Richard Doe",
+      bg: "O+",
+      ecn: "Jane Doe",
+      ecp: "9123456780",
+      adr: "12, Main Street, New Delhi",
+    };
+    ws.addRow(sample); // HR columns are left blank in the sample row
 
-    // hidden Lists sheet: A roles | B teams | C managers | D departments | E designations
+    // hidden Lists sheet:
+    // A roles | B teams | C managers | D departments | E designations | F locations
     const L = wb.addWorksheet("Lists", { state: "hidden" });
     addRangeListValidation(ws, L, 1, "L", roles, "Role");
     addRangeListValidation(ws, L, 2, "J", lists.teams, "Team");
     addRangeListValidation(ws, L, 3, "I", lists.managers, "Reporting Manager");
+    addRangeListValidation(ws, L, 6, "M", lists.locations, "Location");
 
     // Department / Designation: dropdown, but new values only warn
     [
@@ -150,6 +225,9 @@ async function downloadBulkUserTemplate(req, res) {
       });
     });
 
+    addInlineListValidation(ws, "N", GENDERS, "Gender");
+    addInlineListValidation(ws, "P", BLOOD_GROUPS, "Blood Group");
+
     addEmailValidation(ws, "B");
 
     applyColumnValidation(ws, "C", {
@@ -157,6 +235,12 @@ async function downloadBulkUserTemplate(req, res) {
       formulae: (r) => [`OR(C${r}="",AND(LEN(C${r})=10,ISNUMBER(--C${r})))`],
       errorTitle: "Invalid contact number",
       error: "Contact number must be exactly 10 digits.",
+    });
+    applyColumnValidation(ws, "R", {
+      type: "custom",
+      formulae: (r) => [`OR(R${r}="",AND(LEN(R${r})=10,ISNUMBER(--R${r})))`],
+      errorTitle: "Invalid emergency contact phone",
+      error: "Emergency contact phone must be exactly 10 digits.",
     });
     // DOB: a real date and the person must be 18+
     applyColumnValidation(ws, "G", {
@@ -173,6 +257,40 @@ async function downloadBulkUserTemplate(req, res) {
       formulae: (r) => [`OR(H${r}="",AND(ISNUMBER(H${r}),H${r}>36526))`],
       errorTitle: "Invalid Date of Joining",
       error: "Enter a valid date (yyyy-mm-dd).",
+    });
+
+    // ---- HR Details validations (Super Admin only) ----
+    hrColumns.forEach(({ hrKey, def }) => {
+      const C = hrLetter(hrKey);
+      if (def.type === "date") {
+        applyColumnValidation(ws, C, {
+          type: "custom",
+          formulae: (r) => [
+            `OR(${C}${r}="",AND(ISNUMBER(${C}${r}),${C}${r}>36526))`,
+          ],
+          errorTitle: `Invalid ${def.label}`,
+          error: "Enter a valid date (yyyy-mm-dd).",
+        });
+      } else if (def.oneOf) {
+        addInlineListValidation(ws, C, def.oneOf, def.label);
+      } else if (hrKey === "aadhaarNo" || hrKey === "uanNo") {
+        applyColumnValidation(ws, C, {
+          type: "custom",
+          formulae: (r) => [
+            `OR(${C}${r}="",AND(LEN(${C}${r})=12,ISNUMBER(--${C}${r})))`,
+          ],
+          errorTitle: `Invalid ${def.label}`,
+          error: `${def.label} must be exactly 12 digits.`,
+        });
+      } else if (hrKey === "panNo") {
+        applyColumnValidation(ws, C, {
+          type: "custom",
+          formulae: (r) => [`OR(${C}${r}="",LEN(${C}${r})=10)`],
+          errorStyle: "warning",
+          errorTitle: "Check PAN",
+          error: "PAN should look like ABCDE1234F.",
+        });
+      }
     });
 
     const buf = await wb.xlsx.writeBuffer();

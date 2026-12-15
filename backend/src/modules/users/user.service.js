@@ -883,6 +883,20 @@ async function processBulkAddUserRequest(users, requester) {
   ]);
   let remainingSlots = Math.max(limit - currentCount, 0);
 
+  // Org locations (id set) - a Location chosen in the sheet must belong to
+  // this organization. Missing table -> empty set -> any location is rejected
+  // with a clear message instead of failing the whole upload.
+  const orgLocationIds = new Set();
+  try {
+    const { data: locRows } = await supabaseAdmin
+      .from("blue_locations")
+      .select("id")
+      .eq("organization_id", organizationId);
+    (locRows || []).forEach((r) => orgLocationIds.add(String(r.id)));
+  } catch {
+    /* handled per row below */
+  }
+
   const creatorDomain = getDomain(requesterEmail);
 
   for (const rawUser of users) {
@@ -950,6 +964,74 @@ async function processBulkAddUserRequest(users, requester) {
       }
     }
 
+    // Optional personal details - same rules as the single Add User form.
+    if (
+      rawUser.gender &&
+      !["Male", "Female", "Other"].includes(rawUser.gender)
+    ) {
+      results.push({
+        email,
+        success: false,
+        message: "Gender must be Male, Female or Other.",
+      });
+      continue;
+    }
+    if (
+      rawUser.bloodGroup &&
+      !["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"].includes(
+        rawUser.bloodGroup,
+      )
+    ) {
+      results.push({
+        email,
+        success: false,
+        message: "Please pick a valid blood group.",
+      });
+      continue;
+    }
+    if (
+      rawUser.emergencyContactPhone &&
+      !isValidPhone(rawUser.emergencyContactPhone)
+    ) {
+      results.push({
+        email,
+        success: false,
+        message: "Emergency contact phone must be exactly 10 digits.",
+      });
+      continue;
+    }
+    if (rawUser.locationId && !orgLocationIds.has(String(rawUser.locationId))) {
+      results.push({
+        email,
+        success: false,
+        message: "Location not found in your organization.",
+      });
+      continue;
+    }
+    if (
+      String(rawUser.collarType || "").toUpperCase() === "BLUE" &&
+      !rawUser.locationId
+    ) {
+      results.push({
+        email,
+        success: false,
+        message: "Location is required for agent-based people.",
+      });
+      continue;
+    }
+
+    // HR details are Super Admin only: never trusted from the request for
+    // anyone else, exactly like processAddUserRequest().
+    let rowHrDetails = {};
+    if (canEditHrDetails(requesterRole) && rawUser.hrDetails) {
+      const hr = sanitizeHrDetails(rawUser.hrDetails);
+      if (hr.error) {
+        results.push({ email, success: false, message: hr.error });
+        continue;
+      }
+      rowHrDetails = hr.clean;
+    }
+
     if (seenEmails.has(email)) {
       results.push({
         email,
@@ -996,6 +1078,8 @@ async function processBulkAddUserRequest(users, requester) {
         resetEmailError,
         userMasterInserted,
         userMasterError,
+        hrDetailsSaved,
+        hrDetailsError,
       } = await createUserAndGenerateResetLink({
         email,
         tempPassword,
@@ -1019,6 +1103,25 @@ async function processBulkAddUserRequest(users, requester) {
               ? "BLUE"
               : "WHITE",
           locationId: rawUser.locationId || null,
+          hrDetails: rowHrDetails,
+          gender: String(rawUser.gender || "")
+            .trim()
+            .slice(0, 20),
+          fatherHusbandName: String(rawUser.fatherHusbandName || "")
+            .trim()
+            .slice(0, 100),
+          bloodGroup: String(rawUser.bloodGroup || "")
+            .trim()
+            .slice(0, 5),
+          emergencyContactName: String(rawUser.emergencyContactName || "")
+            .trim()
+            .slice(0, 100),
+          emergencyContactPhone: String(rawUser.emergencyContactPhone || "")
+            .trim()
+            .slice(0, 15),
+          address: String(rawUser.address || "")
+            .trim()
+            .slice(0, 300),
         },
       });
 
@@ -1035,6 +1138,9 @@ async function processBulkAddUserRequest(users, requester) {
           : resetEmailSent
             ? "User created, reset link emailed."
             : `User created, but reset email failed (${resetEmailError}). Use resetLink to share manually.`,
+        ...(Object.keys(rowHrDetails).length > 0 && !hrDetailsSaved
+          ? { hrDetailsError: hrDetailsError || "HR details were not saved." }
+          : {}),
       });
 
       // Small delay between rows — Gmail SMTP has its own send-rate
