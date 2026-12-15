@@ -299,6 +299,23 @@ function parseCaseNumberCell(raw) {
   return null;
 }
 
+// NEW: "Time Taken" may say Full Day (Agent service: saved as 8 hours + the
+// is_full_day flag, exactly like the Add Service form does).
+function isFullDayCell(raw) {
+  return /^full[\s_-]*day$/i.test((raw ?? "").toString().trim());
+}
+
+// NEW: optional "Duties" column for Full Day services - comma / semicolon /
+// new-line separated. Any duty name is accepted (new ones can be typed in
+// the form too); cleanDuties() in the service trims and de-duplicates.
+function parseDutiesCell(raw) {
+  return (raw ?? "")
+    .toString()
+    .split(/[,;\n]/)
+    .map((d) => d.trim())
+    .filter(Boolean);
+}
+
 async function parseProductBulkRows(filePath, originalFilename) {
   const buffer = fs.readFileSync(filePath);
   return parseSpreadsheetRows(buffer, originalFilename, { defval: null });
@@ -361,9 +378,10 @@ async function processProductBulkRows(rows, orgId) {
     // the actual uploaded sheet, so every single row failed with
     // "Missing Product Name" no matter what was in the file.
     const product_name = row["Service Name"]?.toString().trim() || null;
-    const { value: time_taken, unit: time_unit } = parseTimeTaken(
-      row["Time Taken"],
-    );
+    const is_full_day = isFullDayCell(row["Time Taken"]);
+    const { value: time_taken, unit: time_unit } = is_full_day
+      ? { value: 8, unit: "hours" } // a full day counts as 8 hours
+      : parseTimeTaken(row["Time Taken"]);
 
     const identifier = product_name || `Row ${rowNumber}`;
 
@@ -405,6 +423,18 @@ async function processProductBulkRows(rows, orgId) {
       continue;
     }
 
+    const duties = parseDutiesCell(row["Duties"]);
+    if (duties.length > 0 && !is_full_day) {
+      results.push({
+        identifier,
+        row: rowNumber,
+        success: false,
+        message: '"Duties" can only be given when Time Taken is "Full Day"',
+      });
+      failedCount++;
+      continue;
+    }
+
     const has_case_number = parseCaseNumberCell(row["Case Number"]);
     if (has_case_number === null) {
       results.push({
@@ -419,7 +449,15 @@ async function processProductBulkRows(rows, orgId) {
 
     try {
       await productService.createProduct(
-        { product_name, time_taken, time_unit, teams, has_case_number },
+        {
+          product_name,
+          time_taken,
+          time_unit,
+          teams,
+          has_case_number,
+          is_full_day,
+          duties,
+        },
         orgId,
       );
       results.push({ identifier, row: rowNumber, success: true });
@@ -630,6 +668,7 @@ async function downloadBulkProductTemplate(req, res) {
       { header: "Time Taken", key: "t", width: 16 }, // B
       { header: "Teams", key: "teams", width: 24 }, // C
       { header: "Case Number", key: "c", width: 14 }, // D
+      { header: "Duties", key: "d", width: 40 }, // E (Full Day only)
     ];
     ws.getRow(1).eachCell((cell) => {
       cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -646,6 +685,15 @@ async function downloadBulkProductTemplate(req, res) {
       t: "2 hours",
       teams: teams[0] || "",
       c: "Yes",
+    });
+
+    // Agent (Full Day) example: Time Taken = Full Day, plus its duties.
+    ws.addRow({
+      n: "Office Housekeeping",
+      t: "Full Day",
+      teams: teams[0] || "",
+      c: "No",
+      d: "Floor mopping, Pantry cleaning, Tea service",
     });
 
     const L = wb.addWorksheet("Lists", { state: "hidden" });
