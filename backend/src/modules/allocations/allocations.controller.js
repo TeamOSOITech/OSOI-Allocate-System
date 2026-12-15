@@ -17,6 +17,7 @@ const allocationsService = require("./allocations.service");
 const {
   allEmployeesInOrg,
   findEmployeesGoneBy,
+  findBlueCollarEmployees,
 } = require("../../utils/orgGuards");
 
 // ------------------------------------------------------------
@@ -481,6 +482,19 @@ async function manualAllocate(req, res) {
       });
     }
 
+    // Agent-based (Blue Collar) people are not part of service-based allocation.
+    const blueManual = await findBlueCollarEmployees(
+      allocations.map((a) => a.employeeId),
+      req.user.organizationId,
+    );
+    if (blueManual.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "One or more employees are agent-based (Blue Collar) - they get duties from the Blue Collar flow, not service-based allocation.",
+      });
+    }
+
     const alreadyAllocated =
       await allocationsService.fetchAllocatedSumForBatch(dailyWorkId);
     const newTotal = allocations.reduce((sum, a) => sum + a.qty, 0);
@@ -748,6 +762,19 @@ async function bulkUpsertAllocations(req, res) {
         success: false,
         message:
           "One or more employees have left (archived) and can't be allocated work.",
+      });
+    }
+
+    // Agent-based (Blue Collar) people are not part of service-based allocation.
+    const blueBulk = await findBlueCollarEmployees(
+      rows.map((r) => r.employeeId),
+      req.user.organizationId,
+    );
+    if (blueBulk.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "One or more employees are agent-based (Blue Collar) - they get duties from the Blue Collar flow, not service-based allocation.",
       });
     }
 

@@ -75,7 +75,7 @@ const {
 // src/utils/parseSpreadsheet.js for why.
 const { parseSpreadsheetRows } = require("../../utils/parseSpreadsheet");
 const ExcelJS = require("exceljs");
-const { isIsoDate } = require("../../utils/orgGuards");
+const { isIsoDate, findBlueCollarEmployees } = require("../../utils/orgGuards");
 const { hasPermission } = require("../../config/permissions");
 const { getTeamScope } = require("../../utils/teamScope");
 // NEW: Excel dropdown validation for the bulk-upload template (same helpers
@@ -2284,6 +2284,19 @@ async function allocateServiceCase(req, res) {
           .json({ success: false, message: "Employee not found" });
       }
 
+      // Agent-based (Blue Collar) people never get service cases.
+      const blueIds = await findBlueCollarEmployees(
+        [employeeId],
+        req.user.organizationId,
+      );
+      if (blueIds.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "This employee is agent-based (Blue Collar) - cases can't be allocated to them.",
+        });
+      }
+
       // NEW: nobody on leave / absent today can be given a case.
       const unavailable = await getUnavailableEmployeeIds(
         req.user.organizationId,
@@ -2582,6 +2595,14 @@ async function autoAllocateServiceCases(req, res) {
         success: false,
         message: "No employees found to allocate to.",
       });
+    }
+
+    // Agent-based (Blue Collar) people are never part of case allocation.
+    {
+      const blue = new Set(
+        await findBlueCollarEmployees(employeeIds, req.user.organizationId),
+      );
+      if (blue.size) employeeIds = employeeIds.filter((id) => !blue.has(id));
     }
 
     // NEW: drop anyone on leave / absent for this date (server-side, so a

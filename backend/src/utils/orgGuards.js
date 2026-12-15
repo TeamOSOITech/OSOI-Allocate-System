@@ -50,6 +50,31 @@ async function findEmployeesGoneBy(employeeIds, organizationId, ymd) {
   return (data || []).map((r) => r["Auth User Id"]);
 }
 
+/**
+ * Of the given employee ids, returns the ones who are agent-based
+ * (Blue Collar, collar_type = "BLUE"). They are paid by the manpower /
+ * duty flow (blue_allocations), so service-based allocation (cases, daily
+ * work quantities) must never hand them work.
+ * Best effort: if the collar_type column does not exist yet (migration not
+ * run) nobody is Blue, so we return [] and behave exactly as before.
+ */
+async function findBlueCollarEmployees(employeeIds, organizationId) {
+  const unique = [...new Set((employeeIds || []).filter(Boolean))];
+  if (unique.length === 0) return [];
+
+  const { data, error } = await supabase
+    .from("user_master")
+    .select('"Auth User Id"')
+    .eq("organization_id", organizationId)
+    .in("Auth User Id", unique)
+    .eq("collar_type", "BLUE");
+  if (error) {
+    console.error("findBlueCollarEmployees failed:", error.message || error);
+    return [];
+  }
+  return (data || []).map((r) => r["Auth User Id"]);
+}
+
 // YYYY-MM-DD, and a real calendar date.
 function isIsoDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -67,6 +92,7 @@ function escapeLikeWildcards(value) {
 module.exports = {
   allEmployeesInOrg,
   findEmployeesGoneBy,
+  findBlueCollarEmployees,
   isIsoDate,
   escapeLikeWildcards,
 };
