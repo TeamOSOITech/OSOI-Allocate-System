@@ -15,7 +15,6 @@ import { useOrgSettings } from "../context/orgsettings";
 import { useCollarMode } from "../context/collarmode";
 import BlueAllocationBlock from "./blue/allocationblock";
 import AllocationAcceptancePopup from "../components/allocationacceptancepopup";
-import AttendanceLinkButton from "../components/attendancelinkbutton";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const MOBILE_BREAKPOINT = 768;
@@ -3195,9 +3194,6 @@ export default function Profile({ onLogout }: ProfileProps) {
             )}
 
             {error && <div style={styles.noteWarning}>{error}</div>}
-
-            {/* ---- My Attendance button (opens /my-attendance) ---- */}
-            {!isViewingOther && <AttendanceLinkButton color={BRAND.blue} />}
 
             {/* ---- Identity card ---- */}
             <div className="pf-card-hover" style={styles.identityCard}>

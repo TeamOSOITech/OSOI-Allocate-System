@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { authFetch } from "../utils/authFetch";
-import { fontSize, fontWeight } from "../styles/theme";
+import { fontFamily, fontSize, fontWeight } from "../styles/theme";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const MOBILE_BREAKPOINT = 768;
@@ -504,26 +504,33 @@ export default function MyAttendance() {
                 </label>
             </div>
 
-            <div style={S.tabBar}>
+            <div style={S.tabBar} role="tablist">
                 {(
                     [
-                        ["log", "Attendance Log"],
-                        ["calendar", "Calendar"],
-                    ] as [LogTab, string][]
-                ).map(([k, label]) => (
-                    <button
-                        key={k}
-                        onClick={() => setTab(k)}
-                        style={{
-                            ...S.tabBtn,
-                            background: tab === k ? "#F1EEFB" : "transparent",
-                            color: tab === k ? C.ink : C.muted,
-                            fontWeight: tab === k ? fontWeight.semibold : fontWeight.regular,
-                        }}
-                    >
-                        {label}
-                    </button>
-                ))}
+                        ["log", "Attendance Log", "ti ti-list-details"],
+                        ["calendar", "Calendar", "ti ti-calendar-month"],
+                    ] as [LogTab, string, string][]
+                ).map(([k, label, icon]) => {
+                    const active = tab === k;
+                    return (
+                        <button
+                            key={k}
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setTab(k)}
+                            style={{
+                                ...S.tabBtn,
+                                color: active ? C.blue : C.muted,
+                                fontWeight: active ? fontWeight.semibold : fontWeight.regular,
+                                background: active ? "#fff" : "transparent",
+                                boxShadow: active ? `inset 0 -3px 0 ${C.blue}` : "none",
+                            }}
+                        >
+                            <i className={icon} style={{ fontSize: 18 }} aria-hidden="true" />
+                            {label}
+                        </button>
+                    );
+                })}
             </div>
 
             {tab === "log" ? (
@@ -564,6 +571,8 @@ export default function MyAttendance() {
                     loading={calLoading}
                     extraMs={now - calFetchedAt}
                     isMobile={isMobile}
+                    shift={shift}
+                    h24={h24}
                 />
             )}
 
@@ -1228,6 +1237,8 @@ function CalendarPanel({
     loading,
     extraMs,
     isMobile,
+    shift,
+    h24,
 }: {
     month: string;
     onMonth: (m: string) => void;
@@ -1236,16 +1247,28 @@ function CalendarPanel({
     loading: boolean;
     extraMs: number;
     isMobile: boolean;
+    shift: Shift;
+    h24: boolean;
 }) {
     const [y, m] = month.split("-").map(Number);
     const first = `${y}-${pad(m)}-01`;
     const lead = (weekdayOf(first) + 6) % 7; // Monday-first
     const total = lastDayOfMonth(y, m);
-    const cells: (string | null)[] = [
-        ...Array.from({ length: lead }, () => null),
-        ...Array.from({ length: total }, (_, i) => `${y}-${pad(m)}-${pad(i + 1)}`),
+    const last = `${y}-${pad(m)}-${pad(total)}`;
+    const trail = (7 - ((lead + total) % 7)) % 7;
+
+    // Whole weeks: days of the neighbouring months fill the first / last row (greyed).
+    const cells: { date: string; outside: boolean }[] = [
+        ...Array.from({ length: lead }, (_, i) => ({
+            date: addDays(first, -lead + i),
+            outside: true,
+        })),
+        ...Array.from({ length: total }, (_, i) => ({
+            date: `${y}-${pad(m)}-${pad(i + 1)}`,
+            outside: false,
+        })),
+        ...Array.from({ length: trail }, (_, i) => ({ date: addDays(last, i + 1), outside: true })),
     ];
-    while (cells.length % 7) cells.push(null);
 
     const byDate = new Map<string, Day>();
     (data?.days || []).forEach((d) => byDate.set(d.date, d));
@@ -1255,23 +1278,24 @@ function CalendarPanel({
         onMonth(`${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`);
     };
     const isCurrent = month >= today.slice(0, 7);
+    const timing = `${fmtHhmm(shift.start, h24)} - ${fmtHhmm(shift.end, h24)}`;
 
     return (
         <div style={S.panel}>
-            <div style={S.panelHead}>
-                <div style={S.panelTitle}>
-                    {MONTH_LONG[m - 1]} {y}
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ padding: "16px 14px 14px" }}>
+                <div style={S.monthNav}>
                     <button
-                        style={S.navBtn}
+                        style={S.monthNavBtn}
                         onClick={() => shiftMonth(-1)}
                         aria-label="Previous month"
                     >
                         <i className="ti ti-chevron-left" />
                     </button>
+                    <span style={S.monthNavLabel}>
+                        {MONTH_SHORT[m - 1]} {y}
+                    </span>
                     <button
-                        style={{ ...S.navBtn, opacity: isCurrent ? 0.4 : 1 }}
+                        style={{ ...S.monthNavBtn, opacity: isCurrent ? 0.4 : 1 }}
                         disabled={isCurrent}
                         onClick={() => shiftMonth(1)}
                         aria-label="Next month"
@@ -1284,53 +1308,41 @@ function CalendarPanel({
             <div
                 style={{
                     overflowX: "auto",
-                    padding: isMobile ? 8 : 16,
+                    padding: isMobile ? "0 8px 8px" : "0 14px 16px",
                     opacity: loading ? 0.6 : 1,
                 }}
             >
-                <div style={{ minWidth: isMobile ? 560 : 0 }}>
+                <div style={{ minWidth: isMobile ? 760 : 0 }}>
                     <div style={S.calGrid}>
-                        {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => (
+                        {["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].map((w) => (
                             <div key={w} style={S.calHead}>
                                 {w}
                             </div>
                         ))}
-                        {cells.map((date, i) => {
-                            if (!date)
+                        {cells.map(({ date, outside }) => {
+                            if (outside)
                                 return (
-                                    <div
-                                        key={i}
-                                        style={{
-                                            ...S.calCell,
-                                            background: "#FAFAFB",
-                                            border: "1px solid transparent",
-                                        }}
-                                    />
+                                    <div key={date} style={S.calCell}>
+                                        <div style={{ ...S.calNum, color: "#B5BCCB" }}>
+                                            {Number(date.slice(8))}
+                                        </div>
+                                    </div>
                                 );
                             const raw = byDate.get(date);
                             const day = raw ? live(raw, extraMs) : null;
                             const st = day ? CAL_STATUS[day.status] : null;
                             const isToday = date === today;
+                            const isOff = day?.status === "WEEKLY_OFF";
+                            const isHol = day?.status === "HOLIDAY";
                             return (
-                                <div
-                                    key={date}
-                                    style={{
-                                        ...S.calCell,
-                                        borderColor: isToday ? C.teal : "#EEF0F4",
-                                        boxShadow: isToday ? `inset 0 0 0 1px ${C.teal}` : "none",
-                                    }}
-                                    title={day?.note || undefined}
-                                >
-                                    <div
-                                        style={{
-                                            fontSize: fontSize.sm,
-                                            fontWeight: 600,
-                                            color: "#374151",
-                                        }}
-                                    >
+                                <div key={date} style={S.calCell} title={day?.note || undefined}>
+                                    {isToday && <span style={S.todayCorner} />}
+                                    <div style={{ ...S.calNum, paddingLeft: isToday ? 10 : 0 }}>
                                         {Number(date.slice(8))}
                                     </div>
-                                    {day && st && st.short && (
+
+                                    {/* what happened that day */}
+                                    {day && st && st.short && !isOff && !isHol && (
                                         <span
                                             style={{
                                                 ...S.calPill,
@@ -1346,7 +1358,7 @@ function CalendarPanel({
                                             style={{
                                                 fontSize: fontSize.xs,
                                                 color: C.muted,
-                                                marginTop: 4,
+                                                marginTop: 6,
                                             }}
                                         >
                                             {fmtDur(day.effectiveMs)}
@@ -1358,18 +1370,22 @@ function CalendarPanel({
                                             )}
                                         </div>
                                     )}
-                                    {day && day.status === "HOLIDAY" && day.note && (
-                                        <div
-                                            style={{
-                                                fontSize: fontSize.xxs,
-                                                color: "#6D28D9",
-                                                marginTop: 3,
-                                                lineHeight: 1.25,
-                                            }}
-                                        >
-                                            {day.note}
-                                        </div>
-                                    )}
+
+                                    {/* bottom of the cell: shift timing, or the W-OFF / holiday badge */}
+                                    <div style={S.calFoot}>
+                                        {isOff ? (
+                                            <span style={S.offBadge}>W-OFF</span>
+                                        ) : isHol ? (
+                                            <>
+                                                <span style={S.offBadge}>HOL</span>
+                                                {day?.note && (
+                                                    <div style={S.calHolNote}>{day.note}</div>
+                                                )}
+                                            </>
+                                        ) : (
+                                            <span>{timing}</span>
+                                        )}
+                                    </div>
                                 </div>
                             );
                         })}
@@ -1465,13 +1481,13 @@ const S: Record<string, CSSProperties> = {
         padding: "24px 28px 40px",
         width: "100%",
         boxSizing: "border-box",
-        fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+        fontFamily: fontFamily.base,
     },
     rootMobile: {
         padding: "14px 12px 32px",
         width: "100%",
         boxSizing: "border-box",
-        fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+        fontFamily: fontFamily.base,
     },
     topRow: { display: "grid", gap: 20, marginBottom: 26 },
     sectionTitle: { fontSize: fontSize["2xl"], fontWeight: 500, color: C.ink, margin: "0 0 10px" },
@@ -1611,7 +1627,7 @@ const S: Record<string, CSSProperties> = {
         background: "none",
         border: "none",
         padding: 0,
-        color: "#5B3DF5",
+        color: C.blue,
         fontSize: fontSize.sm,
         cursor: "pointer",
         textAlign: "left",
@@ -1653,18 +1669,22 @@ const S: Record<string, CSSProperties> = {
     },
     tabBar: {
         display: "flex",
-        background: "#fff",
-        border: "1px solid #EDEFF3",
-        borderRadius: 4,
+        gap: 6,
         marginBottom: 14,
         overflowX: "auto",
     },
     tabBtn: {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 8,
         border: "none",
         cursor: "pointer",
-        padding: "15px 22px",
-        fontSize: fontSize.base,
+        padding: "14px 22px",
+        fontSize: fontSize.md,
+        fontFamily: fontFamily.base,
         whiteSpace: "nowrap",
+        borderRadius: 10,
+        transition: "background .15s, color .15s",
     },
     panel: {
         background: "#fff",
@@ -1743,41 +1763,82 @@ const S: Record<string, CSSProperties> = {
     empty: { padding: 36, textAlign: "center", color: "#9CA3AF", fontSize: fontSize.base },
 
     // calendar
-    navBtn: {
-        width: 32,
-        height: 32,
+    monthNav: {
+        display: "inline-flex",
+        alignItems: "stretch",
         border: "1px solid #E5E7EB",
+        borderRadius: 3,
         background: "#fff",
-        borderRadius: 6,
-        cursor: "pointer",
-        fontSize: 16,
-        color: "#374151",
+        overflow: "hidden",
     },
-    calGrid: { display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 6 },
-    calHead: {
-        textAlign: "center",
-        fontSize: fontSize.xs,
-        fontWeight: 700,
+    monthNavBtn: {
+        width: 38,
+        height: 36,
+        border: "none",
+        background: "#fff",
+        cursor: "pointer",
+        fontSize: 18,
         color: "#6B7280",
-        textTransform: "uppercase",
-        padding: "6px 0",
+    },
+    monthNavLabel: {
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "0 12px",
+        fontSize: fontSize.sm,
+        color: C.ink,
+        borderLeft: "1px solid #E5E7EB",
+        borderRight: "1px solid #E5E7EB",
+        whiteSpace: "nowrap",
+    },
+    calGrid: {
+        display: "grid",
+        gridTemplateColumns: "repeat(7, 1fr)",
+        gap: 1,
+        background: "#E8EAEF",
+        border: "1px solid #E8EAEF",
+    },
+    calHead: {
+        background: "#F1F2F5",
+        padding: "14px 16px",
+        fontSize: fontSize.xxs,
+        fontWeight: fontWeight.regular,
+        color: "#4B5468",
+        letterSpacing: 0.4,
     },
     calCell: {
-        minHeight: 84,
-        border: "1px solid #EEF0F4",
-        borderRadius: 6,
-        padding: 8,
+        position: "relative",
+        minHeight: 150,
+        padding: "12px 10px 10px",
         boxSizing: "border-box",
         background: "#fff",
+        display: "flex",
+        flexDirection: "column",
+    },
+    calNum: { fontSize: fontSize.sm, color: C.ink },
+    todayCorner: {
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: 0,
+        height: 0,
+        borderTop: "24px solid var(--brand-blue, #204297)",
+        borderRight: "24px solid transparent",
     },
     calPill: {
         display: "inline-block",
-        marginTop: 4,
-        fontSize: 10.5,
-        fontWeight: 700,
+        alignSelf: "flex-start",
+        marginTop: 8,
+        fontSize: fontSize.xxs,
+        fontWeight: fontWeight.semibold,
         borderRadius: 10,
         padding: "2px 8px",
     },
+    calFoot: {
+        marginTop: "auto",
+        fontSize: fontSize.xs,
+        color: "#5B6478",
+    },
+    calHolNote: { fontSize: fontSize.xxs, color: "#6D28D9", marginTop: 4, lineHeight: 1.25 },
     calLegend: {
         display: "flex",
         flexWrap: "wrap",
