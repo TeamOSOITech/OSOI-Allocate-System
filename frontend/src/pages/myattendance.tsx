@@ -8,7 +8,7 @@
 //   GET /api/attendance/me?from=&to=            daily log (caller only)
 //   GET /api/attendance/me/stats?period=...     avg hrs/day + on-time %
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { authFetch } from "../utils/authFetch";
 import { fontFamily, fontSize, fontWeight } from "../styles/theme";
@@ -73,7 +73,8 @@ type Stats = {
 };
 
 type LogTab = "log" | "calendar";
-type Period = "last_week" | "this_week" | "last_30_days";
+type Period = "last_week" | "last_month" | "custom";
+type DateRange = { from: string; to: string };
 
 // ---------------------------------------------------------------- colours
 // Theme-aware (the header's colour picker sets these CSS variables).
@@ -219,8 +220,11 @@ async function getJson(url: string) {
 }
 const fetchLog = (from: string, to: string): Promise<LogData> =>
     getJson(`${API_BASE}/api/attendance/me?from=${from}&to=${to}`);
-const fetchStats = (period: Period): Promise<Stats> =>
-    getJson(`${API_BASE}/api/attendance/me/stats?period=${period}`);
+const fetchStats = (period: Period, range?: DateRange | null): Promise<Stats> =>
+    getJson(
+        `${API_BASE}/api/attendance/me/stats?period=${period}` +
+            (period === "custom" && range ? `&from=${range.from}&to=${range.to}` : "")
+    );
 
 // ---------------------------------------------------------------- page
 export default function MyAttendance() {
@@ -238,6 +242,9 @@ export default function MyAttendance() {
 
     // stats
     const [period, setPeriod] = useState<Period>("last_week");
+    const [customRange, setCustomRange] = useState<DateRange | null>(null);
+    const customRef = useRef<DateRange | null>(null);
+    customRef.current = customRange;
     const [stats, setStats] = useState<Stats | null>(null);
     const [statsLoading, setStatsLoading] = useState(true);
 
@@ -291,7 +298,7 @@ export default function MyAttendance() {
         const id = ++statsReq.current;
         if (!quiet) setStatsLoading(true);
         try {
-            const data = await fetchStats(p);
+            const data = await fetchStats(p, customRef.current);
             if (id !== statsReq.current) return;
             setStats(data);
         } catch (e: any) {
@@ -361,7 +368,7 @@ export default function MyAttendance() {
 
     useEffect(() => {
         loadStats(period);
-    }, [period, loadStats]);
+    }, [period, customRange, loadStats]);
 
     useEffect(() => {
         loadLog(range);
@@ -449,7 +456,12 @@ export default function MyAttendance() {
                         stats={stats}
                         loading={statsLoading}
                         period={period}
-                        onPeriod={setPeriod}
+                        today={today}
+                        range={customRange}
+                        onPeriod={(p, r) => {
+                            if (r) setCustomRange(r);
+                            setPeriod(p);
+                        }}
                         graceMinutes={shift.graceMinutes}
                         shiftStart={fmtHhmm(shift.start, h24)}
                     />
@@ -593,18 +605,183 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     );
 }
 
+// "Last Week ⌄" dropdown: Last Week / Last Month / Custom Range (with a from-to picker).
+const PERIOD_LABEL: Record<Period, string> = {
+    last_week: "Last Week",
+    last_month: "Last Month",
+    custom: "Custom Range",
+};
+
+function shortDate(ymd: string) {
+    const [, m, d] = ymd.split("-").map(Number);
+    return `${d} ${MONTH_SHORT[m - 1]}`;
+}
+
+function PeriodMenu({
+    period,
+    range,
+    today,
+    stats,
+    onChange,
+}: {
+    period: Period;
+    range: DateRange | null;
+    today: string;
+    stats: Stats | null;
+    onChange: (p: Period, range?: DateRange) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const [picking, setPicking] = useState(false);
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
+    const [err, setErr] = useState("");
+    const ref = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        const onDoc = (e: MouseEvent) => {
+            if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+        };
+        const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+        document.addEventListener("mousedown", onDoc);
+        window.addEventListener("keydown", onKey);
+        return () => {
+            document.removeEventListener("mousedown", onDoc);
+            window.removeEventListener("keydown", onKey);
+        };
+    }, [open]);
+
+    const openMenu = () => {
+        setPicking(false);
+        setErr("");
+        setOpen((v) => !v);
+    };
+    const pick = (p: Period) => {
+        setOpen(false);
+        onChange(p);
+    };
+    const startCustom = () => {
+        setFrom(range?.from || addDays(today, -6));
+        setTo(range?.to || today);
+        setErr("");
+        setPicking(true);
+    };
+    const apply = () => {
+        if (!from || !to) return setErr("Select both dates");
+        if (from > to) return setErr("From date must be before To date");
+        setOpen(false);
+        onChange("custom", { from, to });
+    };
+
+    const label =
+        period === "custom" && range
+            ? `${shortDate(range.from)} - ${shortDate(range.to)}`
+            : PERIOD_LABEL[period];
+    const sub =
+        stats && period !== "custom" ? `${shortDate(stats.from)} - ${shortDate(stats.to)}` : "";
+
+    return (
+        <div ref={ref} style={{ position: "relative", zIndex: open ? 40 : 1 }}>
+            <button
+                type="button"
+                onClick={openMenu}
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                style={S.periodBtn}
+                title={sub || undefined}
+            >
+                {label}
+                <i className="ti ti-chevron-down" style={{ fontSize: 14, marginLeft: 6 }} />
+            </button>
+
+            {open && (
+                <div style={S.periodMenu} role="listbox">
+                    {!picking ? (
+                        (["last_week", "last_month", "custom"] as Period[]).map((p) => (
+                            <button
+                                key={p}
+                                type="button"
+                                role="option"
+                                aria-selected={p === period}
+                                onClick={() => (p === "custom" ? startCustom() : pick(p))}
+                                style={{
+                                    ...S.periodItem,
+                                    color: p === period ? C.blue : "#374151",
+                                    background:
+                                        p === period
+                                            ? "rgba(var(--brand-blue-rgb, 32, 66, 151), 0.07)"
+                                            : "transparent",
+                                }}
+                            >
+                                {PERIOD_LABEL[p]}
+                            </button>
+                        ))
+                    ) : (
+                        <div style={{ padding: 16, width: 250 }}>
+                            <label style={S.periodField}>
+                                From
+                                <input
+                                    type="date"
+                                    value={from}
+                                    max={today}
+                                    onChange={(e) => setFrom(e.target.value)}
+                                    style={S.periodDate}
+                                />
+                            </label>
+                            <label style={S.periodField}>
+                                To
+                                <input
+                                    type="date"
+                                    value={to}
+                                    max={today}
+                                    min={from || undefined}
+                                    onChange={(e) => setTo(e.target.value)}
+                                    style={S.periodDate}
+                                />
+                            </label>
+                            {err && (
+                                <div
+                                    style={{ color: C.red, fontSize: fontSize.xs, marginBottom: 8 }}
+                                >
+                                    {err}
+                                </div>
+                            )}
+                            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                                <button
+                                    type="button"
+                                    style={S.periodCancel}
+                                    onClick={() => setPicking(false)}
+                                >
+                                    Back
+                                </button>
+                                <button type="button" style={S.periodApply} onClick={apply}>
+                                    Apply
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 function StatsCard({
     stats,
     loading,
     period,
     onPeriod,
+    today,
+    range,
     graceMinutes,
     shiftStart,
 }: {
     stats: Stats | null;
     loading: boolean;
     period: Period;
-    onPeriod: (p: Period) => void;
+    onPeriod: (p: Period, range?: DateRange) => void;
+    today: string;
+    range: DateRange | null;
     graceMinutes: number;
     shiftStart: string;
 }) {
@@ -619,16 +796,13 @@ function StatsCard({
     return (
         <div style={{ opacity: loading ? 0.6 : 1, transition: "opacity .15s" }}>
             <div style={S.statsTop}>
-                <select
-                    value={period}
-                    onChange={(e) => onPeriod(e.target.value as Period)}
-                    style={S.periodSelect}
-                    aria-label="Stats period"
-                >
-                    <option value="last_week">Last Week</option>
-                    <option value="this_week">This Week</option>
-                    <option value="last_30_days">Last 30 Days</option>
-                </select>
+                <PeriodMenu
+                    period={period}
+                    range={range}
+                    today={today}
+                    stats={stats}
+                    onChange={onPeriod}
+                />
                 <i
                     className="ti ti-info-circle"
                     title={info}
@@ -661,7 +835,7 @@ function StatsCard({
                     }}
                 >
                     <div style={S.statsWho} title={`${stats.team.members} reportee(s)`}>
-                        <span style={{ ...S.statsAvatar, background: "#5B9BD5" }}>
+                        <span style={{ ...S.statsAvatar, background: C.blue }}>
                             <i className="ti ti-users" />
                         </span>
                         My Team
@@ -996,6 +1170,8 @@ function LogTable({
                             tz={tz}
                             h24={h24}
                             now={now}
+                            shift={data?.shift || null}
+                            employeeCode={data?.employeeCode || null}
                         />
                     ))
                 )}
@@ -1004,7 +1180,21 @@ function LogTable({
     );
 }
 
-function LogRow({ day, tz, h24, now }: { day: Day; tz: string; h24: boolean; now: number }) {
+function LogRow({
+    day,
+    tz,
+    h24,
+    now,
+    shift,
+    employeeCode,
+}: {
+    day: Day;
+    tz: string;
+    h24: boolean;
+    now: number;
+    shift: Shift | null;
+    employeeCode: string | null;
+}) {
     const dateCell = (
         <div
             style={{
@@ -1044,9 +1234,15 @@ function LogRow({ day, tz, h24, now }: { day: Day; tz: string; h24: boolean; now
                 >
                     {message}
                 </div>
-                <div style={{ textAlign: "center", color: "#9AA3B5" }}>
-                    <i className="ti ti-dots" />
-                </div>
+                <PunchPopover
+                    day={day}
+                    tz={tz}
+                    h24={h24}
+                    shift={shift}
+                    employeeCode={employeeCode}
+                    icon={{ cls: "ti ti-dots", color: "#9AA3B5", tip: message || "" }}
+                    note={message}
+                />
             </div>
         );
     }
@@ -1078,9 +1274,15 @@ function LogRow({ day, tz, h24, now }: { day: Day; tz: string; h24: boolean; now
                 >
                     {m.text}
                 </div>
-                <div style={{ textAlign: "center", color: m.color, fontSize: 20 }}>
-                    <i className={m.icon} />
-                </div>
+                <PunchPopover
+                    day={day}
+                    tz={tz}
+                    h24={h24}
+                    shift={shift}
+                    employeeCode={employeeCode}
+                    icon={{ cls: m.icon, color: m.color, tip: m.text }}
+                    note={m.text}
+                />
             </div>
         );
     }
@@ -1136,12 +1338,191 @@ function LogRow({ day, tz, h24, now }: { day: Day; tz: string; h24: boolean; now
                     </>
                 )}
             </div>
-            <div
-                style={{ textAlign: "center", fontSize: 20, color: logIcon.color }}
-                title={logIcon.tip}
+            <PunchPopover
+                day={day}
+                tz={tz}
+                h24={h24}
+                shift={shift}
+                employeeCode={employeeCode}
+                icon={logIcon}
+            />
+        </div>
+    );
+}
+
+// Log icon + hover/click popover listing EVERY punch of the day (all In / Out pairs).
+function fmtTimeSec(ms: number, tz: string, h24: boolean) {
+    return new Date(ms).toLocaleTimeString("en-US", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: !h24,
+        hourCycle: h24 ? "h23" : "h12",
+        timeZone: tz,
+    });
+}
+
+const POP_W = 290;
+
+function PunchPopover({
+    day,
+    tz,
+    h24,
+    shift,
+    employeeCode,
+    icon,
+    note,
+}: {
+    day: Day;
+    tz: string;
+    h24: boolean;
+    shift: Shift | null;
+    employeeCode: string | null;
+    icon: { cls: string; color: string; tip: string };
+    note?: string | null;
+}) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [pos, setPos] = useState<{ top: number; left: number; above: boolean } | null>(null);
+    const [pinned, setPinned] = useState(false);
+
+    const openAt = () => {
+        const r = ref.current?.getBoundingClientRect();
+        if (!r) return;
+        const left = Math.max(8, Math.min(window.innerWidth - POP_W - 8, r.right - POP_W));
+        const above = r.bottom + 300 > window.innerHeight && r.top > 300;
+        setPos({ top: above ? r.top : r.bottom, left, above });
+    };
+    const close = () => {
+        setPos(null);
+        setPinned(false);
+    };
+
+    useEffect(() => {
+        if (!pos) return;
+        const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+        const onDoc = (e: MouseEvent) => {
+            if (pinned && ref.current && !ref.current.contains(e.target as Node)) close();
+        };
+        window.addEventListener("keydown", onKey);
+        window.addEventListener("scroll", close, true);
+        window.addEventListener("resize", close);
+        document.addEventListener("mousedown", onDoc);
+        return () => {
+            window.removeEventListener("keydown", onKey);
+            window.removeEventListener("scroll", close, true);
+            window.removeEventListener("resize", close);
+            document.removeEventListener("mousedown", onDoc);
+        };
+    }, [pos, pinned]);
+
+    const [, m, d] = day.date.split("-").map(Number);
+    const rows = day.segments;
+
+    return (
+        <div
+            ref={ref}
+            style={{ textAlign: "center", position: "relative" }}
+            onMouseEnter={openAt}
+            onMouseLeave={() => !pinned && setPos(null)}
+        >
+            <button
+                type="button"
+                aria-label="Show punches"
+                onClick={() => {
+                    if (pos && pinned) close();
+                    else {
+                        openAt();
+                        setPinned(true);
+                    }
+                }}
+                style={{
+                    background: "none",
+                    border: "none",
+                    cursor: "pointer",
+                    padding: 0,
+                    fontSize: 20,
+                    color: icon.color,
+                }}
             >
-                <i className={logIcon.cls} />
-            </div>
+                <i className={icon.cls} />
+            </button>
+
+            {pos && (
+                <div
+                    style={{
+                        position: "fixed",
+                        left: pos.left,
+                        top: pos.top,
+                        transform: pos.above ? "translateY(-100%)" : undefined,
+                        width: POP_W,
+                        zIndex: 1200,
+                        padding: pos.above ? "0 0 6px" : "6px 0 0",
+                        textAlign: "left",
+                    }}
+                >
+                    <div style={S.popCard}>
+                        <div style={S.popHead}>
+                            <div style={{ fontWeight: fontWeight.medium, color: C.ink }}>
+                                Shift ({d} {MONTH_SHORT[m - 1]})
+                            </div>
+                            {shift && (
+                                <div style={{ marginTop: 6, color: "#4B5468" }}>
+                                    {fmtHhmm(shift.start, h24)} - {fmtHhmm(shift.end, h24)}
+                                </div>
+                            )}
+                        </div>
+                        <div style={{ padding: "14px 16px 16px" }}>
+                            {employeeCode && (
+                                <div
+                                    style={{
+                                        fontWeight: fontWeight.semibold,
+                                        color: C.ink,
+                                        marginBottom: 12,
+                                    }}
+                                >
+                                    {employeeCode}
+                                </div>
+                            )}
+                            {rows.length === 0 ? (
+                                <div style={{ color: note ? icon.color : C.muted }}>
+                                    {note || "No punches recorded"}
+                                </div>
+                            ) : (
+                                <div
+                                    style={{
+                                        display: "grid",
+                                        gridTemplateColumns: "1fr 1fr",
+                                        gap: "12px 14px",
+                                    }}
+                                >
+                                    {rows.map((sg, i) => (
+                                        <Fragment key={i}>
+                                            <div style={S.popTime}>
+                                                <i
+                                                    className="ti ti-arrow-down-left"
+                                                    style={{ color: "#16A34A", fontSize: 16 }}
+                                                />
+                                                {fmtTimeSec(new Date(sg.in).getTime(), tz, h24)}
+                                            </div>
+                                            <div style={S.popTime}>
+                                                <i
+                                                    className="ti ti-arrow-up-right"
+                                                    style={{ color: C.red, fontSize: 16 }}
+                                                />
+                                                {sg.out ? (
+                                                    fmtTimeSec(new Date(sg.out).getTime(), tz, h24)
+                                                ) : (
+                                                    <span style={{ color: C.muted }}>MISSING</span>
+                                                )}
+                                            </div>
+                                        </Fragment>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -1529,14 +1910,73 @@ const S: Record<string, CSSProperties> = {
         alignItems: "center",
         marginBottom: 6,
     },
-    periodSelect: {
+    periodBtn: {
+        display: "inline-flex",
+        alignItems: "center",
         border: "none",
         background: "transparent",
         fontSize: fontSize.base,
+        fontFamily: fontFamily.base,
         color: "#374151",
         cursor: "pointer",
         padding: "2px 0",
-        outline: "none",
+    },
+    periodMenu: {
+        position: "absolute",
+        top: "calc(100% + 8px)",
+        left: 0,
+        minWidth: 160,
+        background: "#fff",
+        border: "1px solid #E4E9F2",
+        borderRadius: 6,
+        boxShadow: "0 10px 30px rgba(16,24,40,0.18)",
+        padding: "6px 0",
+        zIndex: 40,
+    },
+    periodItem: {
+        display: "block",
+        width: "100%",
+        textAlign: "left",
+        border: "none",
+        cursor: "pointer",
+        padding: "12px 20px",
+        fontSize: fontSize.base,
+        fontFamily: fontFamily.base,
+    },
+    periodField: {
+        display: "flex",
+        flexDirection: "column",
+        gap: 4,
+        fontSize: fontSize.xs,
+        color: "#6B7280",
+        marginBottom: 10,
+    },
+    periodDate: {
+        border: "1px solid #E4E9F2",
+        borderRadius: 4,
+        padding: "7px 8px",
+        fontSize: fontSize.base,
+        fontFamily: fontFamily.base,
+        color: "#17181C",
+    },
+    periodCancel: {
+        border: "1px solid #E4E9F2",
+        background: "#fff",
+        borderRadius: 4,
+        padding: "7px 14px",
+        cursor: "pointer",
+        fontSize: fontSize.sm,
+        fontFamily: fontFamily.base,
+    },
+    periodApply: {
+        border: "none",
+        background: "var(--brand-blue, #204297)",
+        color: "#fff",
+        borderRadius: 4,
+        padding: "7px 16px",
+        cursor: "pointer",
+        fontSize: fontSize.sm,
+        fontFamily: fontFamily.base,
     },
     statsHead: { display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr", gap: 8, marginBottom: 6 },
     statsHeadCell: { fontSize: 10, color: "#8A93A6", letterSpacing: 0.4, fontWeight: 600 },
@@ -1847,6 +2287,30 @@ const S: Record<string, CSSProperties> = {
         borderTop: "1px solid #EDEFF3",
         fontSize: fontSize.sm,
         color: "#4B5468",
+    },
+
+    // punch popover
+    popCard: {
+        background: "#fff",
+        border: "1px solid #E4E9F2",
+        borderRadius: 6,
+        boxShadow: "0 10px 30px rgba(16,24,40,0.18)",
+        overflow: "hidden",
+        fontSize: fontSize.base,
+        color: C.ink,
+    },
+    popHead: {
+        padding: "14px 16px",
+        background: "#F7F8FB",
+        borderBottom: "1px solid #EDEFF3",
+    },
+    popTime: {
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        fontSize: fontSize.base,
+        color: C.ink,
+        whiteSpace: "nowrap",
     },
 
     // modal
