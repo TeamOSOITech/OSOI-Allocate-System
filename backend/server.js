@@ -32,6 +32,19 @@ app.use(compression());
 app.use(cookieParser());
 
 // ========================
+// 🖐️ eSSL / ZKTeco biometric machines (ADMS push)
+// ========================
+// The machine is not a browser (no cookies / CSRF token / JSON), so this is
+// mounted BEFORE the JSON parser, rate limiters and CSRF check. It protects
+// itself: only machines registered in attendance_devices are accepted.
+// See src/modules/attendance/iclock.routes.js.
+app.use(
+  "/iclock",
+  express.text({ type: () => true, limit: "2mb" }),
+  require("./src/modules/attendance/iclock.routes"),
+);
+
+// ========================
 // 🧠 Body parser
 // ========================
 // IMPORTANT: the Razorpay webhook needs the RAW request body to verify

@@ -12,6 +12,7 @@
 
 const { sendError } = require("../../utils/response");
 const attendanceService = require("./attendance.service");
+const punchesService = require("./punches.service");
 const {
   allEmployeesInOrg,
   findEmployeesGoneBy,
@@ -171,4 +172,52 @@ async function bulkMarkAttendance(req, res) {
   }
 }
 
-module.exports = { listAttendance, bulkMarkAttendance };
+// ------------------------------------------------------------
+// GET /api/attendance/live?date=YYYY-MM-DD   (date defaults to today)
+// Punches from the biometric machine, summarised per employee.
+// ------------------------------------------------------------
+async function liveAttendance(req, res) {
+  try {
+    const date = req.query.date || todayYmdInAppTz();
+    if (!isIsoDate(date)) {
+      return res
+        .status(400)
+        .json({ success: false, message: "date must be YYYY-MM-DD" });
+    }
+    const { rows, unmatchedUserIds } = await punchesService.getLiveSummary(
+      req.user.organizationId,
+      date,
+    );
+    res.json({ success: true, date, data: rows, unmatchedUserIds });
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/devices
+// ------------------------------------------------------------
+async function listDevices(req, res) {
+  try {
+    const data = await punchesService.listDevices(req.user.organizationId);
+    res.json({
+      success: true,
+      data: data.map((d) => ({
+        id: d.id,
+        serialNumber: d.serial_number,
+        name: d.name,
+        lastSeenAt: d.last_seen_at,
+        lastPunchAt: d.last_punch_at,
+      })),
+    });
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+}
+
+module.exports = {
+  listAttendance,
+  bulkMarkAttendance,
+  liveAttendance,
+  listDevices,
+};
