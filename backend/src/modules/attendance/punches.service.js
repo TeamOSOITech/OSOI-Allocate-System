@@ -311,4 +311,8 @@ module.exports = {
   listDevices,
   ingestPunches,
   getLiveSummary,
+  // used by myattendance.service.js
+  getEmployeeCodeMap,
+  normCode,
+  DEBOUNCE_SECONDS,
 };

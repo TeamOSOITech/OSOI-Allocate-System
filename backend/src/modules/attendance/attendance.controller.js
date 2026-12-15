@@ -13,6 +13,7 @@
 const { sendError } = require("../../utils/response");
 const attendanceService = require("./attendance.service");
 const punchesService = require("./punches.service");
+const myAttendanceService = require("./myattendance.service");
 const {
   allEmployeesInOrg,
   findEmployeesGoneBy,
@@ -215,7 +216,80 @@ async function listDevices(req, res) {
   }
 }
 
+// ------------------------------------------------------------
+// GET /api/attendance/me?from=YYYY-MM-DD&to=YYYY-MM-DD
+// The caller's OWN daily log (punches, effective / break / gross hours,
+// arrival, status). Always scoped to req.user — there is no way to pass
+// another employee's id.
+// ------------------------------------------------------------
+async function myAttendance(req, res) {
+  try {
+    const { from, to } = req.query;
+    const data = await myAttendanceService.getMyLog(
+      req.user.organizationId,
+      req.user.userId,
+      from,
+      to,
+    );
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/me/stats?period=last_week|this_week|last_30_days
+// "Attendance Stats" card: avg hrs/day + on-time % for Me and My Team
+// (people whose Reporting Manager is the caller).
+// ------------------------------------------------------------
+async function myAttendanceStats(req, res) {
+  try {
+    const data = await myAttendanceService.getStats(
+      req.user.organizationId,
+      req.user.userId,
+      req.query.period,
+    );
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/settings   (any logged-in user)
+// PATCH /api/attendance/settings (Global Admin only)
+// body: { shiftStart:"09:30", shiftEnd:"18:30", breakMinutes:60,
+//         graceMinutes:15, weeklyOffDays:[0,6] }
+// ------------------------------------------------------------
+async function getAttendanceSettings(req, res) {
+  try {
+    const cfg = await myAttendanceService.getOrgConfig(req.user.organizationId);
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data: myAttendanceService.publicConfig(cfg) });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+async function updateAttendanceSettings(req, res) {
+  try {
+    const data = await myAttendanceService.saveOrgConfig(
+      req.user.organizationId,
+      req.body,
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
 module.exports = {
+  getAttendanceSettings,
+  updateAttendanceSettings,
+  myAttendance,
+  myAttendanceStats,
   listAttendance,
   bulkMarkAttendance,
   liveAttendance,
