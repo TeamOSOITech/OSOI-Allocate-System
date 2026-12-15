@@ -15,6 +15,7 @@ import { useCollarMode } from "../../context/collarmode";
 import HrDetailsModal, {
     EMPTY_HR_DETAILS,
     countHrFilled,
+    validateHrDetails,
     type HrDetails,
 } from "../../components/hrDetailsModal";
 
@@ -261,6 +262,59 @@ const downloadXlsxFromApi = async (url: string, filename: string) => {
     }
 };
 
+// Excel header -> hrDetails key. Headers == the HR Details panel labels
+// (and HR_FIELDS labels in backend/src/modules/users/hrDetails.js, which is
+// what the sample sheet is built from). Only Super Admin's sheet has them.
+const HR_BULK_COLUMNS: Record<string, keyof HrDetails> = {
+    PAN: "panNo",
+    "Name on PAN": "nameOnPan",
+    Aadhaar: "aadhaarNo",
+    "Name on Aadhaar": "nameOnAadhaar",
+    UAN: "uanNo",
+    "PF No.": "pfNo",
+    "ESI No.": "esiNo",
+    "Voter ID": "voterId",
+    "Passport No.": "passportNo",
+    "Driving Licence No.": "drivingLicenceNo",
+    "Driving Licence valid upto": "drivingLicenceValidUpto",
+    "Marital Status": "maritalStatus",
+    "Marriage Date": "marriageDate",
+    Grade: "grade",
+    Level: "level",
+    "Application Date": "applicationDate",
+    "Interview Date": "interviewDate",
+    "Confirmation Date": "confirmationDate",
+    "Last Increment Date": "lastIncrementDate",
+    "PF Start Date": "pfStartDate",
+    "EPS Start Date": "epsStartDate",
+    "ESI Start Date": "esiStartDate",
+    "Termination Reason": "terminationReason",
+    "PF Left Reason": "pfLeftReason",
+    "ESI Left Reason": "esiLeftReason",
+};
+const HR_BULK_DATE_KEYS: (keyof HrDetails)[] = [
+    "drivingLicenceValidUpto",
+    "marriageDate",
+    "applicationDate",
+    "interviewDate",
+    "confirmationDate",
+    "lastIncrementDate",
+    "pfStartDate",
+    "epsStartDate",
+    "esiStartDate",
+];
+
+function mapBulkHrDetails(row: any): HrDetails {
+    const out: HrDetails = { ...EMPTY_HR_DETAILS };
+    Object.entries(HR_BULK_COLUMNS).forEach(([header, key]) => {
+        const raw = row[header];
+        out[key] = HR_BULK_DATE_KEYS.includes(key)
+            ? normalizeExcelDate(raw)
+            : String(raw ?? "").trim();
+    });
+    return out;
+}
+
 function mapBulkRow(row: any) {
     return {
         firstName: row["First Name"] || row["Full Name"] || "",
@@ -276,8 +330,20 @@ function mapBulkRow(row: any) {
         Teams: row["Teams"] || "",
         password: row["Password"] || "",
         role: normalizeRole(row["Role"]),
+        // ---- same optional fields as the Add User form ----
+        locationName: String(row["Location"] ?? "").trim(),
+        gender: String(row["Gender"] ?? "").trim(),
+        fatherHusbandName: String(row["Father or Husband Name"] ?? "").trim(),
+        bloodGroup: String(row["Blood Group"] ?? "").trim(),
+        emergencyContactName: String(row["Emergency Contact Name"] ?? "").trim(),
+        emergencyContactPhone: String(row["Emergency Contact Phone"] ?? "").trim(),
+        address: String(row["Address"] ?? "").trim(),
+        // HR Details (columns exist only in a Super Admin's sheet)
+        hrDetails: mapBulkHrDetails(row),
     };
 }
+
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
 // Required for bulk rows too — same rule as the single Add User form:
 // everything except Date of Birth and Contact Number.
@@ -842,6 +908,59 @@ export default function AddUser() {
                     });
                     return;
                 }
+                if (u.gender && !["Male", "Female", "Other"].includes(u.gender)) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Gender must be Male, Female or Other.",
+                    });
+                    return;
+                }
+                if (u.bloodGroup && !BLOOD_GROUPS.includes(u.bloodGroup)) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Please pick a valid blood group.",
+                    });
+                    return;
+                }
+                if (u.emergencyContactPhone && !/^\d{10}$/.test(u.emergencyContactPhone)) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Emergency contact phone must be exactly 10 digits.",
+                    });
+                    return;
+                }
+                // Location: sheet holds the NAME, the backend needs the id
+                const matchedLocation = u.locationName
+                    ? blueLocations.find(
+                          (l) => l.name.trim().toLowerCase() === u.locationName.toLowerCase()
+                      )
+                    : undefined;
+                if (u.locationName && !matchedLocation) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: `Location "${u.locationName}" not found. Add it from the Locations panel first.`,
+                    });
+                    return;
+                }
+                if (collarMode === "BLUE" && !matchedLocation) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Location is required for agent-based people.",
+                    });
+                    return;
+                }
+                if (canEditHr) {
+                    const hrMsg = validateHrDetails(u.hrDetails);
+                    if (hrMsg) {
+                        preFailedResults.push({ email: u.email, success: false, message: hrMsg });
+                        return;
+                    }
+                }
                 if (!isProfessionalEmail(u.email)) {
                     preFailedResults.push({
                         email: u.email,
@@ -862,7 +981,11 @@ export default function AddUser() {
                 // Blank password in the sheet -> auto-generate one here so
                 // every row sent to the backend already satisfies policy,
                 // same as the single-user form below.
-                validUsers.push(u.password ? u : { ...u, password: generatePassword() });
+                const withPassword = u.password ? u : { ...u, password: generatePassword() };
+                validUsers.push({
+                    ...withPassword,
+                    locationId: matchedLocation?.id || null,
+                } as any);
             });
 
             let backendResults: any[] = [];
@@ -873,7 +996,16 @@ export default function AddUser() {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
-                            users: validUsers.map((u: any) => ({ ...u, collarType: collarMode })),
+                            users: validUsers.map((u: any) => {
+                                const { locationName, hrDetails, ...rest } = u;
+                                const filled = countHrFilled(hrDetails) > 0;
+                                return {
+                                    ...rest,
+                                    collarType: collarMode,
+                                    // only sent when this user may fill it AND something is filled
+                                    ...(canEditHr && filled ? { hrDetails } : {}),
+                                };
+                            }),
                         }),
                     }
                 );
@@ -2044,10 +2176,13 @@ export default function AddUser() {
                                 <p style={styles.bulkInfoText}>
                                     Full Name, Email (company domain only), Employee ID,
                                     Designation, Department, Date of Joining, Reporting Manager,
-                                    Teams, Role. Contact Number and Date of Birth are optional. If
-                                    Password is filled in, it must be{" "}
-                                    {PASSWORD_REQUIREMENT_TEXT.toLowerCase()}; leave it blank to
-                                    auto-generate one.
+                                    Teams, Role. Contact Number, Date of Birth, Location, Gender,
+                                    Father or Husband Name, Blood Group, Emergency Contact and
+                                    Address are optional
+                                    {canEditHr ? " (and so are all the HR Details columns)" : ""}.
+                                    Location is required for agent-based people. If Password is
+                                    filled in, it must be {PASSWORD_REQUIREMENT_TEXT.toLowerCase()};
+                                    leave it blank to auto-generate one.
                                 </p>
                             </div>
 
@@ -2136,6 +2271,11 @@ export default function AddUser() {
                                                     </span>
                                                 </div>
                                                 <p style={styles.resultMessage}>{r.message}</p>
+                                                {r.hrDetailsError && (
+                                                    <p style={styles.resultMessage}>
+                                                        HR details not saved: {r.hrDetailsError}
+                                                    </p>
+                                                )}
                                             </div>
                                         ))}
                                     </div>
