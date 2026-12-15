@@ -120,6 +120,7 @@ type Product = {
     product_name: string;
     has_case_number?: boolean;
     status?: string | null; // "Active" | "Inactive"
+    is_full_day?: boolean; // Full Day (agent-type) services never carry cases
 };
 type Client = { id: string; name: string };
 // NEW: Subclient — id + name + which client it belongs to, used to
@@ -373,6 +374,9 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
     const navigate = useNavigate();
     const [products, setProducts] = useState<Product[]>([]);
     const [productsLoading, setProductsLoading] = useState(true);
+    // Full Day services carry no case numbers / counts, so every service
+    // dropdown on this page leaves them out.
+    const caseProducts = products.filter((p) => !p.is_full_day);
     // NEW: Case Register — Client column. Fetched once, same list the
     // Clients page uses, just for the inline dropdown here.
     const [clients, setClients] = useState<Client[]>([]);
@@ -1600,7 +1604,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                         disabled={productsLoading}
                                     >
                                         <option value="">-- Select service --</option>
-                                        {products
+                                        {caseProducts
                                             .filter((p) => p.status !== "Inactive")
                                             .map((p) => (
                                                 <option key={p.id} value={p.id}>
@@ -1894,7 +1898,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                             }
                                         >
                                             <option value="">All</option>
-                                            {products.map((p) => (
+                                            {caseProducts.map((p) => (
                                                 <option key={p.id} value={p.id}>
                                                     {p.product_name}
                                                 </option>
@@ -2134,7 +2138,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                             }}
                                         >
                                             <option value="">All</option>
-                                            {products.map((p) => (
+                                            {caseProducts.map((p) => (
                                                 <option key={p.id} value={p.id}>
                                                     {p.product_name}
                                                 </option>

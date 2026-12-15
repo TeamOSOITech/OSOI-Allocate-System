@@ -69,6 +69,29 @@ type Product = {
 // which blows up with a Postgres bigint error the moment an Ops Manager
 // tries to approve it. So: no Edit/Delete on these until the create
 // itself is approved and the row becomes real.
+// Same "Agent" pill as the Employees page. Full Day (8h duty) services are
+// the agent-based ones, so they carry it too.
+function AgentBadge({ inline }: { inline?: boolean }) {
+    return (
+        <span
+            style={{
+                display: "inline-block",
+                marginLeft: inline ? 0 : 8,
+                flexShrink: 0,
+                padding: "1px 8px",
+                borderRadius: 999,
+                background: "#E0E7FF",
+                color: "#4338CA",
+                fontSize: 11,
+                fontWeight: 700,
+                verticalAlign: "middle",
+            }}
+        >
+            Agent
+        </span>
+    );
+}
+
 function isPendingCreate(p: Product) {
     return typeof p.id === "string" && p.id.startsWith("pending-");
 }
@@ -262,8 +285,10 @@ const TIME_TAKEN_COLUMN = "Time Taken";
 const TEAMS_COLUMN = "Teams";
 // NEW: optional Case Number column — Yes / No. Blank = Yes.
 const CASE_NUMBER_COLUMN = "Case Number";
-const BULK_REQUIRED_COLUMNS_TEXT = `${PRODUCT_NAME_COLUMN}, ${TIME_TAKEN_COLUMN}`;
-const BULK_OPTIONAL_COLUMNS_TEXT = `${TEAMS_COLUMN} (comma-separated, e.g. "Tech, SD" — each team must already exist); ${CASE_NUMBER_COLUMN} (Yes / No — blank means Yes)`;
+// NEW: optional Duties column - only for Full Day (Agent) services.
+const DUTIES_COLUMN = "Duties";
+const BULK_REQUIRED_COLUMNS_TEXT = `${PRODUCT_NAME_COLUMN}, ${TIME_TAKEN_COLUMN} (type "Full Day" for an Agent service)`;
+const BULK_OPTIONAL_COLUMNS_TEXT = `${TEAMS_COLUMN} (comma-separated, e.g. "Tech, SD" — each team must already exist); ${CASE_NUMBER_COLUMN} (Yes / No — blank means Yes); ${DUTIES_COLUMN} (only for Full Day services — comma-separated, e.g. \"Floor mopping, Pantry cleaning\")`;
 
 const Products = () => {
     // Matches backend's authorize("SUPER_ADMIN") gate on POST/bulk-upload
@@ -1556,6 +1581,7 @@ const Products = () => {
                                                         <span style={styles.tdNameText}>
                                                             {p.product_name}
                                                         </span>
+                                                        {p.is_full_day && <AgentBadge />}
                                                         {p.status === "Inactive" && (
                                                             <span
                                                                 style={{
@@ -1701,9 +1727,20 @@ const Products = () => {
                                                     {getInitials(p.product_name)}
                                                 </div>
                                                 <div style={styles.cardNameBlockSimple}>
-                                                    <span style={styles.cardName}>
-                                                        {p.product_name}
-                                                    </span>
+                                                    <div
+                                                        style={{
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            gap: 8,
+                                                            minWidth: 0,
+                                                            maxWidth: "100%",
+                                                        }}
+                                                    >
+                                                        <span style={styles.cardName}>
+                                                            {p.product_name}
+                                                        </span>
+                                                        {p.is_full_day && <AgentBadge inline />}
+                                                    </div>
                                                     {isPendingCreate(p) && (
                                                         <span style={styles.pendingBadge}>
                                                             Awaiting approval
@@ -1830,7 +1867,17 @@ const Products = () => {
                 <div style={styles.overlay}>
                     <div style={styles.detailsModal} onClick={(e) => e.stopPropagation()}>
                         <div style={styles.detailsHeader}>
-                            <h3 style={styles.detailsTitle}>{viewDetails.product_name}</h3>
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 8,
+                                    minWidth: 0,
+                                }}
+                            >
+                                <h3 style={styles.detailsTitle}>{viewDetails.product_name}</h3>
+                                {viewDetails.is_full_day && <AgentBadge inline />}
+                            </div>
                             <button
                                 style={styles.closeBtn}
                                 onClick={() => setViewDetails(null)}

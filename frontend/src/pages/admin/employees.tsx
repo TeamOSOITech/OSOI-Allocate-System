@@ -289,12 +289,13 @@ const GLOBAL_CSS = `
 `;
 
 // The list holds both work types, so agent-based people are marked.
-function AgentBadge() {
+function AgentBadge({ inline }: { inline?: boolean }) {
     return (
         <span
             style={{
                 display: "inline-block",
-                marginLeft: 6,
+                marginLeft: inline ? 0 : 6,
+                flexShrink: 0,
                 padding: "1px 8px",
                 borderRadius: 999,
                 background: "#E0E7FF",
@@ -1754,8 +1755,24 @@ export default function Employees() {
                                                 </div>
 
                                                 <div style={styles.cardNameBlock}>
-                                                    <span style={styles.cardName}>{emp.name}</span>
-                                                    {emp.collarType === "BLUE" && <AgentBadge />}
+                                                    {/* name + Agent badge share one row, so the badge sits
+                                                        beside the name instead of pushing the role down */}
+                                                    <div
+                                                        style={{
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            gap: 8,
+                                                            minWidth: 0,
+                                                            maxWidth: "100%",
+                                                        }}
+                                                    >
+                                                        <span style={styles.cardName}>
+                                                            {emp.name}
+                                                        </span>
+                                                        {emp.collarType === "BLUE" && (
+                                                            <AgentBadge inline />
+                                                        )}
+                                                    </div>
                                                     <span style={styles.cardDesignation}>
                                                         {emp.designation}
                                                     </span>

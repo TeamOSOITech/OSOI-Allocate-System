@@ -34,6 +34,7 @@ const MAIN_TAB_CSS = `
 type Product = {
     id: string;
     product_name: string;
+    is_full_day?: boolean;
 };
 
 type DailyWorkBatch = {
@@ -82,6 +83,9 @@ export default function DailyWork() {
 
     const [products, setProducts] = useState<Product[]>([]);
     const [productsLoading, setProductsLoading] = useState(true);
+    // Full Day services (8h duty services) never carry case numbers or
+    // quantities, so they are not offered anywhere on this page.
+    const caseProducts = products.filter((p) => !p.is_full_day);
 
     const [batches, setBatches] = useState<DailyWorkBatch[]>([]);
     const [batchesLoading, setBatchesLoading] = useState(true);
@@ -268,7 +272,7 @@ export default function DailyWork() {
     // immediately recognizable as valid, not a placeholder that would
     // itself come back "not listed".
     const downloadBulkTemplate = () => {
-        const sampleServiceName = products[0]?.product_name || "Example Service";
+        const sampleServiceName = caseProducts[0]?.product_name || "Example Service";
         const templateData = [{ "Service Name": sampleServiceName, Quantity: 100 }];
         const worksheet = XLSX.utils.json_to_sheet(templateData);
         const workbook = XLSX.utils.book_new();
@@ -454,7 +458,7 @@ export default function DailyWork() {
             {mainTab === "cases" ? (
                 <ServiceCases
                     kpi={{
-                        services: products.length,
+                        services: caseProducts.length,
                         totalCases: totalCasesToday,
                         pending: totalPending,
                         employees: employeeCount,
@@ -485,7 +489,7 @@ export default function DailyWork() {
                                 icon="ti ti-package"
                                 iconBg="linear-gradient(135deg, var(--brand-light-blue), var(--brand-blue))"
                                 label="Services"
-                                value={products.length}
+                                value={caseProducts.length}
                                 footer="Total Services"
                                 dotColor="var(--brand-blue)"
                             />
@@ -586,7 +590,7 @@ export default function DailyWork() {
                                                     ? "Loading services..."
                                                     : "Select a service"}
                                             </option>
-                                            {products.map((p) => (
+                                            {caseProducts.map((p) => (
                                                 <option key={p.id} value={p.id}>
                                                     {p.product_name}
                                                 </option>
@@ -1022,11 +1026,18 @@ export default function DailyWork() {
                                             style={styles.input}
                                             required
                                         >
-                                            {products.map((p) => (
-                                                <option key={p.id} value={p.id}>
-                                                    {p.product_name}
-                                                </option>
-                                            ))}
+                                            {/* keep the batch's current service even if it is Full Day (old data) */}
+                                            {products
+                                                .filter(
+                                                    (p) =>
+                                                        !p.is_full_day ||
+                                                        String(p.id) === String(editProductId)
+                                                )
+                                                .map((p) => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.product_name}
+                                                    </option>
+                                                ))}
                                         </select>
                                     </label>
 
