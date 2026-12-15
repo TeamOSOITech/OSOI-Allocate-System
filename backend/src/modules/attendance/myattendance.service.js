@@ -593,22 +593,40 @@ function summarise(daysList) {
   return { avgMs, onTimePct, daysCounted: worked.length };
 }
 
-function periodRange(period, today) {
+const PERIODS = [
+  "last_week",
+  "this_week",
+  "last_30_days",
+  "last_month",
+  "custom",
+];
+
+function periodRange(period, today, fromQ, toQ) {
   const wd = weekdayOf(today); // 0 = Sun
   const sinceMonday = (wd + 6) % 7;
   const thisMonday = addDays(today, -sinceMonday);
   if (period === "this_week") return { from: thisMonday, to: today };
   if (period === "last_30_days")
     return { from: addDays(today, -29), to: today };
+  if (period === "last_month") {
+    // previous calendar month: 1st -> last day
+    const thisMonth1 = `${today.slice(0, 7)}-01`;
+    const to = addDays(thisMonth1, -1);
+    return { from: `${to.slice(0, 7)}-01`, to };
+  }
+  if (period === "custom") {
+    validateRange(fromQ, toQ);
+    return { from: fromQ, to: toQ > today ? today : toQ };
+  }
   // default: last week (previous Monday -> Sunday)
   return { from: addDays(thisMonday, -7), to: addDays(thisMonday, -1) };
 }
 
 // Attendance Stats card: Me + My Team (people whose Reporting Manager is me).
-async function getStats(orgId, userId, period) {
+async function getStats(orgId, userId, period, fromQ, toQ) {
   const today = todayInTz();
   const nowMs = Date.now();
-  const { from, to } = periodRange(period, today);
+  const { from, to } = periodRange(period, today, fromQ, toQ);
 
   const me = await getEmployeeRow(orgId, userId);
   const cfg = await getOrgConfig(orgId);
@@ -669,9 +687,7 @@ async function getStats(orgId, userId, period) {
   );
 
   return {
-    period: ["this_week", "last_30_days"].includes(period)
-      ? period
-      : "last_week",
+    period: PERIODS.includes(period) ? period : "last_week",
     from,
     to,
     me: summarise(myDays),

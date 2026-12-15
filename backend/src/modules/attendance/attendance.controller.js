@@ -239,7 +239,7 @@ async function myAttendance(req, res) {
 }
 
 // ------------------------------------------------------------
-// GET /api/attendance/me/stats?period=last_week|this_week|last_30_days
+// GET /api/attendance/me/stats?period=last_week|last_month|custom&from=&to=
 // "Attendance Stats" card: avg hrs/day + on-time % for Me and My Team
 // (people whose Reporting Manager is the caller).
 // ------------------------------------------------------------
@@ -249,6 +249,8 @@ async function myAttendanceStats(req, res) {
       req.user.organizationId,
       req.user.userId,
       req.query.period,
+      req.query.from,
+      req.query.to,
     );
     res.set("Cache-Control", "no-store");
     res.json({ success: true, data });
