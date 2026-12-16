@@ -217,6 +217,29 @@ const CLIENT_ALLOWED_PREFIXES = [
   "/api/organization/logo",
 ];
 
+// HR: allow-list (anything not listed is refused), so services, clients,
+// daily cases, production reports and approvals stay closed to HR.
+const HR_ALLOWED_PATHS = [
+  "/api/auth",
+  "/api/organization",
+  "/api/profile",
+  "/api/employees",
+  "/api/options",
+  "/api/teams",
+  "/api/role-labels",
+  "/api/announcements",
+  "/api/holidays",
+  "/api/notifications",
+  "/api/attendance/me",
+  "/api/client-portal/my-pages",
+  "/api/billing",
+];
+
+const isHrAllowed = (url) => {
+  const path = String(url).split("?")[0];
+  return HR_ALLOWED_PATHS.some((p) => path === p || path.startsWith(p + "/"));
+};
+
 const authenticate = async (req, res, next) => {
   // COOKIE-AUTH: the browser sends the httpOnly accessToken cookie. The
   // Authorization header is checked first (Postman, mobile app,
@@ -263,6 +286,10 @@ const authenticate = async (req, res, next) => {
       user.role === "CLIENT" &&
       !CLIENT_ALLOWED_PREFIXES.some((p) => req.originalUrl.startsWith(p))
     ) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
+    if (user.role === "HR" && !isHrAllowed(req.originalUrl)) {
       return res.status(403).json({ success: false, message: "Access denied" });
     }
 

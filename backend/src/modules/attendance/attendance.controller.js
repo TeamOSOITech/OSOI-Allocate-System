@@ -10,6 +10,7 @@
 // attendance.service.js. Every query is scoped to req.user.organizationId —
 // same tenant pattern as every other module in this codebase.
 
+const { hasPermission } = require("../../config/permissions");
 const { sendError } = require("../../utils/response");
 const attendanceService = require("./attendance.service");
 const punchesService = require("./punches.service");
@@ -41,7 +42,15 @@ async function listAttendance(req, res) {
       date,
     );
 
-    res.json({ success: true, data: data.map(attendanceService.mapRow) });
+    // SECURITY: only people who allocate work may see others' attendance
+    const canViewOthers =
+      hasPermission(req.user.role, "tasks.allocate.team") ||
+      hasPermission(req.user.role, "tasks.allocate.org");
+    const rows = canViewOthers
+      ? data
+      : data.filter((r) => r.employee_id === req.user.userId);
+
+    res.json({ success: true, data: rows.map(attendanceService.mapRow) });
   } catch (err) {
     sendError(res, err, 400);
   }

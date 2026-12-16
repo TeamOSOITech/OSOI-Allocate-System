@@ -30,10 +30,18 @@ router.get("/me", myAttendance);
 router.get("/me/stats", myAttendanceStats);
 
 // Live punches from the eSSL machine: first IN / last OUT per employee.
-router.get("/live", liveAttendance);
+router.get(
+  "/live",
+  requireAnyPermission("tasks.allocate.team", "tasks.allocate.org"),
+  liveAttendance,
+);
 
 // Which machines are registered + when they last connected.
-router.get("/devices", listDevices);
+router.get(
+  "/devices",
+  requireAnyPermission("tasks.allocate.team", "tasks.allocate.org"),
+  listDevices,
+);
 
 // Marking attendance feeds directly into allocation, so it uses the same
 // permission as tasks.allocate — the same person who creates a Daily Work

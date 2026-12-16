@@ -654,6 +654,8 @@ export default function Profile({ onLogout }: ProfileProps) {
     const GRADIENT = `linear-gradient(135deg, ${BRAND.lightBlue}, ${BRAND.blue})`;
     const styles = getStyles(BRAND, GRADIENT);
     const hoverCss = getHoverCss(BRAND);
+    // HR has no case / allocation work, so those sections are not shown.
+    const isHr = String(JSON.parse(localStorage.getItem("user") || "null")?.role) === "HR";
 
     const [profile, setProfile] = useState<ProfileData | null>(null);
     const [employee, setEmployee] = useState<EmployeeData | null>(null);
@@ -1107,8 +1109,8 @@ export default function Profile({ onLogout }: ProfileProps) {
 
             const [employeeRes, casesRes, batchesRes] = await Promise.all([
                 selfId ? authFetch(`${API_BASE}/api/employees/${selfId}`) : Promise.resolve(null),
-                authFetch(casesUrl(targetId)),
-                selfId
+                isHr ? Promise.resolve(null) : authFetch(casesUrl(targetId)),
+                selfId && !isHr
                     ? authFetch(`${API_BASE}/api/allocations?employeeId=${selfId}`)
                     : Promise.resolve(null),
             ]);
@@ -1117,8 +1119,8 @@ export default function Profile({ onLogout }: ProfileProps) {
                 const emp = await safeJson(employeeRes);
                 if (employeeRes.ok) setEmployee(emp);
             }
-            const casesJson = await safeJson(casesRes);
-            if (casesRes.ok && casesJson.success) {
+            const casesJson = casesRes ? await safeJson(casesRes) : null;
+            if (casesRes?.ok && casesJson.success) {
                 // ids normalized to strings so they match the client/subclient dropdowns
                 setCases(
                     (casesJson.data || []).map((row: any) => ({
@@ -1128,7 +1130,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                         subclientId: row.subclientId != null ? String(row.subclientId) : null,
                     }))
                 );
-            } else {
+            } else if (casesRes) {
                 console.error("Failed to load cases:", casesJson?.message);
             }
             if (batchesRes) {
@@ -3502,7 +3504,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                                 </button>
                             </div>
                         )}
-                        {!isBlueMode && (
+                        {!isBlueMode && !isHr && (
                             <div
                                 style={{
                                     display: "flex",
@@ -3547,10 +3549,14 @@ export default function Profile({ onLogout }: ProfileProps) {
                 {profileSaveError && <p style={styles.rowError}>{profileSaveError}</p>}
             </div>
 
-            {isBlueMode && <BlueAllocationBlock employeeId={isViewingOther ? viewingId : null} />}
-            {isBlueMode && <BlueWorkSummary employeeId={isViewingOther ? viewingId : null} />}
+            {isBlueMode && !isHr && (
+                <BlueAllocationBlock employeeId={isViewingOther ? viewingId : null} />
+            )}
+            {isBlueMode && !isHr && (
+                <BlueWorkSummary employeeId={isViewingOther ? viewingId : null} />
+            )}
 
-            {!isBlueMode && (
+            {!isBlueMode && !isHr && (
                 <>
                     {/* ---- Stats (click a card -> its cases table opens below) ---- */}
                     <div style={isMobile ? styles.statsGridMobile : styles.statsGrid}>
@@ -7119,7 +7125,7 @@ export default function Profile({ onLogout }: ProfileProps) {
             {/* Work someone else allocated to ME: Accept / Decline (with a reason) */}
             <AllocationAcceptancePopup
                 userKey={myId}
-                enabled={!isBlueMode && !isViewingOther && !!myId}
+                enabled={!isBlueMode && !isHr && !isViewingOther && !!myId}
                 // declined work leaves my lists - reload cases and counts
                 onChanged={() => {
                     refreshCases();
@@ -7131,7 +7137,7 @@ export default function Profile({ onLogout }: ProfileProps) {
             <TeamQueriesPopup
                 userKey={myId}
                 onViewOwn={openQueryModal}
-                enabled={!isBlueMode && !isViewingOther && !!myId}
+                enabled={!isBlueMode && !isHr && !isViewingOther && !!myId}
                 // NEW: "Go to this profile" -> opens that employee's profile with
                 // the All Query popup already open. Only roles that can view
                 // other profiles get the button.
@@ -7148,7 +7154,7 @@ export default function Profile({ onLogout }: ProfileProps) {
             {/* NEW: reportees (+ me) who did not submit yesterday - first login of the day */}
             <MissedSubmissionPopup
                 userKey={myId}
-                enabled={!isBlueMode && !isViewingOther && !!myId}
+                enabled={!isBlueMode && !isHr && !isViewingOther && !!myId}
                 onOpenProfile={
                     canViewOthers ? (employeeId: string) => openEmployee(employeeId) : undefined
                 }

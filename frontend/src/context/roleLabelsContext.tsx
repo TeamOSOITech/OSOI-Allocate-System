@@ -26,12 +26,14 @@ export const DEFAULT_ROLE_LABELS: Record<string, string> = {
     PROCESS_LEAD: "Process Lead",
     VERTICAL_HEAD: "Vertical Head",
     TEAM_MEMBER: "Team Member",
+    HR: "HR",
 };
 
 // Only these can be given a custom label — SUPER_ADMIN is fixed (also
 // enforced on the backend; kept here too so the UI never even offers it).
 export const CUSTOMIZABLE_ROLES: string[] = [
     "TEAM_MEMBER",
+    "HR",
     "VERTICAL_HEAD",
     "PROCESS_LEAD",
     "OPS_MANAGER",

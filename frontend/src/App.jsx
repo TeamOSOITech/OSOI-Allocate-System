@@ -122,6 +122,15 @@ const NORMAL_USER_ALLOWED_PATHS = [
     "/blue/submit",
 ];
 const NORMAL_USER_HOME = "/report";
+// HR: only these pages (no services, clients, daily cases, reports, approvals).
+const HR_ALLOWED_PATHS = [
+    "/report",
+    "/my-attendance",
+    "/profile",
+    "/employees",
+    "/subscription",
+    "/shared-with-me",
+];
 const CLIENT_HOME = "/client-dashboard";
 
 // COOKIE-AUTH: accessToken/refreshToken now live in httpOnly cookies the
@@ -150,6 +159,10 @@ const PrivateRoute = ({ children, requiredRole = null }) => {
     // bounces them back there. The API enforces the same server-side.
     if (user?.role === "CLIENT" && location.pathname !== CLIENT_HOME) {
         return <Navigate to={CLIENT_HOME} replace />;
+    }
+
+    if (user?.role === "HR" && !HR_ALLOWED_PATHS.includes(location.pathname)) {
+        return <Navigate to={NORMAL_USER_HOME} replace />;
     }
 
     // Role-based access, Phase 1: Normal User can only ever reach the

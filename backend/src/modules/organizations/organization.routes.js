@@ -230,6 +230,7 @@ const TENANT_ROLES = [
   "PROCESS_LEAD",
   "VERTICAL_HEAD",
   "TEAM_MEMBER",
+  "HR",
 ];
 
 let _warnedNoPlatformOrg = false;

@@ -180,12 +180,16 @@ async function getAllocationHistory(req, res) {
 // ------------------------------------------------------------
 async function listAllocations(req, res) {
   try {
-    const { dailyWorkId, employeeId } = req.query;
+    const { dailyWorkId } = req.query;
+    let { employeeId } = req.query;
+
+    const canViewOthers =
+      hasPermission(req.user.role, "tasks.allocate.team") ||
+      hasPermission(req.user.role, "tasks.allocate.org");
+    // SECURITY: without this, leaving employeeId out returned everyone's rows
+    if (!canViewOthers && !employeeId) employeeId = req.user.userId;
 
     if (employeeId && employeeId !== req.user.userId) {
-      const canViewOthers =
-        hasPermission(req.user.role, "tasks.allocate.team") ||
-        hasPermission(req.user.role, "tasks.allocate.org");
       if (!canViewOthers) {
         return res
           .status(403)

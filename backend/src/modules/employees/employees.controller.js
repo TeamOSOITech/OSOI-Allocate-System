@@ -25,6 +25,7 @@ const { releaseCasesForEmployee } = require("../servicecases/caseRollover");
 // another Ops Manager record.)
 const ROLE_CHANGE_ASSIGNABLE = {
   SUPER_ADMIN: [
+    "HR",
     "SUPER_ADMIN",
     "OPS_MANAGER",
     "AUDIT_MANAGER",

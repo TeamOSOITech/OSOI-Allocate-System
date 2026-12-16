@@ -169,6 +169,7 @@ const ROLE_OPTIONS: { value: string; label: string }[] = [
     { value: "PROCESS_LEAD", label: "Process Lead" },
     { value: "VERTICAL_HEAD", label: "Vertical Head" },
     { value: "TEAM_MEMBER", label: "Team Member" },
+    { value: "HR", label: "HR" },
 ];
 
 // NEW: which roles each tier is allowed to ASSIGN in the Role dropdown.
@@ -359,6 +360,7 @@ export default function Employees() {
     // matches backend, which has none.
     const EDITABLE_TARGET_ROLES: Record<string, string[]> = {
         SUPER_ADMIN: [
+            "HR",
             "TEAM_MEMBER",
             "VERTICAL_HEAD",
             "PROCESS_LEAD",

@@ -36,6 +36,7 @@ const TENANT_ROLE_OPTIONS: { value: string; label: string }[] = [
     { value: "PROCESS_LEAD", label: "Process Lead" },
     { value: "VERTICAL_HEAD", label: "Vertical Head" },
     { value: "TEAM_MEMBER", label: "Team Member" },
+    { value: "HR", label: "HR" },
 ];
 
 type TenantRow = {

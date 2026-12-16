@@ -18,6 +18,7 @@ const ROLES = {
   // /api/client-portal. Holds no internal permissions at all.
   CLIENT: "CLIENT",
   TEAM_MEMBER: "TEAM_MEMBER",
+  HR: "HR",
   VERTICAL_HEAD: "VERTICAL_HEAD",
   PROCESS_LEAD: "PROCESS_LEAD",
   OPS_MANAGER: "OPS_MANAGER",
@@ -31,6 +32,7 @@ const ROLES = {
 const ROLE_RANK = {
   [ROLES.CLIENT]: 0,
   [ROLES.TEAM_MEMBER]: 1,
+  [ROLES.HR]: 1,
   [ROLES.VERTICAL_HEAD]: 2,
   [ROLES.PROCESS_LEAD]: 3,
   [ROLES.OPS_MANAGER]: 4,
@@ -42,6 +44,10 @@ const ROLE_RANK = {
 // allowed to perform it. Matches section-by-section from the doc.
 const ROLE_PERMISSIONS = {
   [ROLES.CLIENT]: [],
+
+  // HR: no work / service / client / approval permissions. API access is
+  // also limited to an allow-list in middlewares/auth.js.
+  [ROLES.HR]: [],
 
   [ROLES.TEAM_MEMBER]: [
     "materialisation.update.own",
@@ -318,6 +324,7 @@ const ASSIGNABLE_ROLES = {
     ROLES.PROCESS_LEAD,
   ],
   [ROLES.SUPER_ADMIN]: [
+    ROLES.HR,
     ROLES.TEAM_MEMBER,
     ROLES.VERTICAL_HEAD,
     ROLES.PROCESS_LEAD,
@@ -346,6 +353,7 @@ function canAssignRole(creatorRole, targetRole) {
 // hold.
 const EDITABLE_TARGET_ROLES = {
   [ROLES.SUPER_ADMIN]: [
+    ROLES.HR,
     ROLES.TEAM_MEMBER,
     ROLES.VERTICAL_HEAD,
     ROLES.PROCESS_LEAD,
@@ -367,6 +375,7 @@ const EDITABLE_TARGET_ROLES = {
 // (Date of Exit) but have NO delete access.
 const DELETABLE_TARGET_ROLES = {
   [ROLES.SUPER_ADMIN]: [
+    ROLES.HR,
     ROLES.TEAM_MEMBER,
     ROLES.VERTICAL_HEAD,
     ROLES.PROCESS_LEAD,

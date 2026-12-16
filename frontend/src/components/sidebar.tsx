@@ -20,7 +20,7 @@ type MenuItem = {
 // permission matrix in the backend's src/config/permissions.js.
 const ADMIN_TIER = ["SUPER_ADMIN", "OPS_MANAGER", "AUDIT_MANAGER", "PROCESS_LEAD"];
 const ADMIN_AND_VERTICAL_HEAD = [...ADMIN_TIER, "VERTICAL_HEAD"];
-const EVERYONE = [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER"];
+const EVERYONE = [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER", "HR"];
 // NEW: Super-Admin-only tabs — Dashboard, Daily Work, Today's Allocation,
 // Production Reports, History, Billing, Quality Scores, and Profile are
 // now restricted to SUPER_ADMIN alone (previously visible to some mix of
@@ -110,7 +110,7 @@ const menuItems: MenuItem[] = [
         label: "Employee Preview",
         icon: "ti ti-eye",
         path: "/employees",
-        roles: [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER"],
+        roles: [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER", "HR"],
     },
     {
         label: "Daily Cases",

@@ -550,6 +550,7 @@ export default function AddUser() {
     const { getRoleLabel } = useRoleLabels();
     const ALL_ROLE_OPTIONS: { value: string; label: string }[] = [
         { value: "TEAM_MEMBER", label: getRoleLabel("TEAM_MEMBER") },
+        { value: "HR", label: getRoleLabel("HR") },
         { value: "VERTICAL_HEAD", label: getRoleLabel("VERTICAL_HEAD") },
         { value: "PROCESS_LEAD", label: getRoleLabel("PROCESS_LEAD") },
         { value: "OPS_MANAGER", label: getRoleLabel("OPS_MANAGER") },
@@ -573,6 +574,7 @@ export default function AddUser() {
         PROCESS_LEAD: ["TEAM_MEMBER", "VERTICAL_HEAD"],
         OPS_MANAGER: ["TEAM_MEMBER", "VERTICAL_HEAD", "PROCESS_LEAD"],
         SUPER_ADMIN: [
+            "HR",
             "TEAM_MEMBER",
             "VERTICAL_HEAD",
             "PROCESS_LEAD",
