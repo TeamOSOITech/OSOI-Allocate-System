@@ -7,6 +7,8 @@ import { useTheme } from "../context/themecontext";
 import ManageRoleLabelsButton from "../components/manageroleslabels";
 import AttendanceLinkButton from "../components/attendancelinkbutton";
 import { useCollarMode } from "../context/collarmode";
+import { AnnouncementsPanel, normalizeAnnouncements } from "../components/announcements";
+import type { Announcement } from "../components/announcements";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const MOBILE_BREAKPOINT = 768;
@@ -424,6 +426,28 @@ export default function Home({ user }: { user: HomeUser }) {
         }
     };
 
+    // ---- Announcements (top "Announcements" button -> panel) ----
+    const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+    const [showAnnouncementsModal, setShowAnnouncementsModal] = useState(false);
+    const [announcementsStartNew, setAnnouncementsStartNew] = useState(false);
+    const canPostAnnouncements = user?.role === "SUPER_ADMIN" || user?.role === "OPS_MANAGER";
+
+    const fetchAnnouncements = async () => {
+        try {
+            const res = await authFetch(`${API_BASE}/api/announcements`, { cache: "no-store" });
+            const json = await res.json();
+            if (!res.ok || !json.success) throw new Error(json?.message || `HTTP ${res.status}`);
+            setAnnouncements(normalizeAnnouncements(json.data));
+        } catch {
+            // the button just shows no count if this fails
+        }
+    };
+
+    useEffect(() => {
+        fetchAnnouncements();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const fetchEmployees = async () => {
         setEmployeesLoading(true);
         try {
@@ -711,6 +735,34 @@ export default function Home({ user }: { user: HomeUser }) {
                     <div
                         style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}
                     >
+                        <button
+                            type="button"
+                            style={{
+                                ...styles.dateBadge,
+                                cursor: "pointer",
+                                fontFamily: fontFamily.base,
+                            }}
+                            onClick={() => {
+                                setAnnouncementsStartNew(false);
+                                setShowAnnouncementsModal(true);
+                            }}
+                        >
+                            <i className="ti ti-speakerphone" aria-hidden="true" />
+                            Announcements
+                            {announcements.filter((a) => a.status !== "DRAFT").length > 0 && (
+                                <span
+                                    style={{
+                                        background: BRAND.blue,
+                                        color: "#fff",
+                                        borderRadius: 999,
+                                        fontSize: fontSize.xs,
+                                        padding: "1px 7px",
+                                    }}
+                                >
+                                    {announcements.filter((a) => a.status !== "DRAFT").length}
+                                </span>
+                            )}
+                        </button>
                         <AttendanceLinkButton color={BRAND.blue} />
                         <div style={styles.dateBadge}>
                             <i className="ti ti-calendar-event" aria-hidden="true" />
@@ -722,6 +774,92 @@ export default function Home({ user }: { user: HomeUser }) {
                         {canManageRoleLabels && <ManageRoleLabelsButton />}
                     </div>
                 </div>
+
+                {/* ---------------- Announcements strip ---------------- */}
+                {(() => {
+                    const live = announcements.filter((a) => a.status !== "DRAFT");
+                    const latest = live[0];
+                    const open = (startNew: boolean) => {
+                        setAnnouncementsStartNew(startNew);
+                        setShowAnnouncementsModal(true);
+                    };
+                    return (
+                        <div
+                            style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 12,
+                                background: "#fff",
+                                border: `1px solid ${WARM.border}`,
+                                borderRadius: radius.md,
+                                padding: "12px 16px",
+                                marginTop: 6,
+                            }}
+                        >
+                            <button
+                                type="button"
+                                onClick={() => open(false)}
+                                style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 10,
+                                    border: "none",
+                                    background: "transparent",
+                                    padding: 0,
+                                    cursor: "pointer",
+                                    textAlign: "left",
+                                    fontFamily: fontFamily.base,
+                                    fontSize: fontSize.sm,
+                                    color: latest ? WARM.ink : WARM.subtext,
+                                }}
+                            >
+                                <i
+                                    className="ti ti-speakerphone"
+                                    aria-hidden="true"
+                                    style={{ color: BRAND.blue, fontSize: fontSize.xl }}
+                                />
+                                <span
+                                    style={{
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                        whiteSpace: "nowrap",
+                                    }}
+                                >
+                                    {latest ? latest.title : "No announcements"}
+                                </span>
+                                {live.length > 1 && (
+                                    <span style={{ color: WARM.subtext, whiteSpace: "nowrap" }}>
+                                        +{live.length - 1} more
+                                    </span>
+                                )}
+                            </button>
+                            {canPostAnnouncements && (
+                                <button
+                                    type="button"
+                                    onClick={() => open(true)}
+                                    aria-label="New announcement"
+                                    title="New announcement"
+                                    style={{
+                                        border: "none",
+                                        background: BRAND.blue,
+                                        color: "#fff",
+                                        width: 30,
+                                        height: 26,
+                                        borderRadius: radius.xs,
+                                        cursor: "pointer",
+                                        fontSize: fontSize.lg,
+                                        lineHeight: 1,
+                                    }}
+                                >
+                                    +
+                                </button>
+                            )}
+                        </div>
+                    );
+                })()}
 
                 {/* ---------------- Stat cards ---------------- */}
                 <div style={isMobile ? styles.statGridMobile : styles.statGrid}>
@@ -1195,6 +1333,19 @@ export default function Home({ user }: { user: HomeUser }) {
                     {!isMobile && <TipIllustration BRAND={BRAND} />}
                 </div>
             </div>
+
+            {showAnnouncementsModal && (
+                <AnnouncementsPanel
+                    announcements={announcements}
+                    canPost={canPostAnnouncements}
+                    isSuperAdmin={isSuperAdmin}
+                    currentUserId={(user as any)?.userId || (user as any)?.id || ""}
+                    brand={BRAND.blue}
+                    onClose={() => setShowAnnouncementsModal(false)}
+                    onRefresh={fetchAnnouncements}
+                    startWithComposer={announcementsStartNew}
+                />
+            )}
 
             {showHolidaysModal && (
                 <HolidaysModal
