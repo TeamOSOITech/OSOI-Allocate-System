@@ -330,6 +330,13 @@ app.use(
   "/api/holidays",
   loadRoute("holidays", "./src/modules/holidays/holidays.routes"),
 );
+app.use(
+  "/api/announcements",
+  loadRoute(
+    "announcements",
+    "./src/modules/announcements/announcements.routes",
+  ),
+);
 // NEW: Blue Collar (manpower-based) mode — locations, role->services Excel
 // upload, team view and the employee tick-and-submit flow.
 app.use(
