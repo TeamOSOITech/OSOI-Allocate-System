@@ -74,7 +74,18 @@ const s: Record<string, CSSProperties> = {
         background: "#eff4fa",
         fontFamily: fontFamily.base,
     },
-    tabs: { display: "flex", gap: 8, padding: "12px 24px 0" },
+    // Solid strip that never shrinks and sits above the page body, so content
+    // scrolling up is cut off cleanly under the tabs instead of showing
+    // through / overlapping them.
+    tabs: {
+        display: "flex",
+        gap: 8,
+        padding: "12px 24px 10px",
+        flexShrink: 0,
+        position: "relative",
+        zIndex: 5,
+        background: "#eff4fa",
+    },
     tab: {
         display: "inline-flex",
         alignItems: "center",
@@ -93,6 +104,13 @@ const s: Record<string, CSSProperties> = {
         borderColor: "var(--brand-blue)",
         color: "#fff",
     },
-    body: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
+    body: {
+        flex: 1,
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+        position: "relative",
+        zIndex: 0,
+    },
     loading: { padding: 24, color: "#7c8aa3", fontSize: fontSize.sm },
 };

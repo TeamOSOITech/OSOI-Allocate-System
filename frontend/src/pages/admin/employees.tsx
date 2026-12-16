@@ -828,6 +828,9 @@ export default function Employees() {
             }
             payload.exitDate = exitYmd || null;
 
+            // Employee ID: trim; empty is saved as null.
+            payload.employeeCode = String(payload.employeeCode ?? "").trim() || null;
+
             const roleChanged = (payload.role || "") !== (selectedEmployee?.role || "");
             if (!canEditRoleFor(selectedEmployee)) {
                 delete payload.role;
@@ -2142,9 +2145,22 @@ export default function Employees() {
 
                                 <div style={styles.detailsRow}>
                                     <span style={styles.detailsLabel}>Employee ID</span>
-                                    <span style={styles.detailsValue}>
-                                        {drawerData.employeeCode}
-                                    </span>
+                                    {isEditingDrawer ? (
+                                        <input
+                                            type="text"
+                                            className="emp-drawer-input"
+                                            style={styles.detailsInput}
+                                            value={drawerData.employeeCode || ""}
+                                            onChange={(e) =>
+                                                updateEditField("employeeCode", e.target.value)
+                                            }
+                                            placeholder="Employee ID"
+                                        />
+                                    ) : (
+                                        <span style={styles.detailsValue}>
+                                            {drawerData.employeeCode}
+                                        </span>
+                                    )}
                                 </div>
 
                                 {/* CHANGED: Role — always visible. Editable in edit mode
