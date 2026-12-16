@@ -3515,6 +3515,17 @@ async function updateServiceCaseClient(req, res) {
   try {
     const { id } = req.params;
 
+    // Changing the Client / Subclient of an existing case is limited to
+    // SUPER_ADMIN and OPS_MANAGER. Employees only ever FILL a missing client
+    // (PATCH /:id/client-fill, add-only) while submitting.
+    if (!["SUPER_ADMIN", "OPS_MANAGER"].includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Only a Super Admin or Ops Manager can edit a case's client / subclient.",
+      });
+    }
+
     // NEW: product_id is selected too, for the client-service mapping check.
     const { data: existing, error: existingError } = await supabase
       .from("service_cases")
