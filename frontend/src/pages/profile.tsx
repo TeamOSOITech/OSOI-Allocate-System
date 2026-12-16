@@ -7010,15 +7010,17 @@ export default function Profile({ onLogout }: ProfileProps) {
                                             : ""}
                                     </span>
                                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                                        <button
-                                            type="button"
-                                            className="pf-btn pf-btn-outline"
-                                            style={styles.selfAllocAllBtn}
-                                            disabled={addCnSubmitting || addCnRows.length < 2}
-                                            onClick={applyFirstClientToAll}
-                                        >
-                                            Apply row 1 client to all
-                                        </button>
+                                        {!(addCnCount.clientId && addCnCount.subclientId) && (
+                                            <button
+                                                type="button"
+                                                className="pf-btn pf-btn-outline"
+                                                style={styles.selfAllocAllBtn}
+                                                disabled={addCnSubmitting || addCnRows.length < 2}
+                                                onClick={applyFirstClientToAll}
+                                            >
+                                                Apply row 1 client to all
+                                            </button>
+                                        )}
                                         {addCnRows.length < addCnCount.remaining && (
                                             <button
                                                 type="button"

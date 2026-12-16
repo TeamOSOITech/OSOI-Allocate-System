@@ -3,6 +3,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { authFetch } from "../../utils/authFetch";
+import { getCurrentUser, hasRole } from "../../utils/auth";
 import { caseLabel } from "../../utils/caseLabel";
 import CaseNo from "../../components/caseno";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
@@ -369,7 +370,12 @@ type ServiceCasesKpi = {
     employees: number | null;
 };
 
+// Only these roles may edit a case's Client / Subclient after it was created
+// or assigned. Everyone else sees them as plain text (no pencil button).
+const CLIENT_EDIT_ROLES = ["SUPER_ADMIN", "OPS_MANAGER"];
+
 export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
+    const canEditClient = hasRole(getCurrentUser(), CLIENT_EDIT_ROLES);
     const isMobile = useIsMobile();
     const navigate = useNavigate();
     const [products, setProducts] = useState<Product[]>([]);
@@ -2403,35 +2409,37 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                                     {formatDisplayDate(c.workDate)}
                                                 </span>
                                                 <span style={styles.colAction}>
-                                                    <button
-                                                        type="button"
-                                                        style={{
-                                                            ...styles.editBtn,
-                                                            ...(isEditingRow
-                                                                ? styles.editBtnActive
-                                                                : null),
-                                                        }}
-                                                        onClick={() =>
-                                                            setEditingRowId((prev) =>
-                                                                prev === c.id ? null : c.id
-                                                            )
-                                                        }
-                                                        aria-label={`Edit ${c.caseNumber}`}
-                                                        title={
-                                                            isEditingRow
-                                                                ? "Done editing"
-                                                                : "Edit client / subclient"
-                                                        }
-                                                    >
-                                                        <i
-                                                            className={
-                                                                isEditingRow
-                                                                    ? "ti ti-check"
-                                                                    : "ti ti-pencil"
+                                                    {canEditClient && (
+                                                        <button
+                                                            type="button"
+                                                            style={{
+                                                                ...styles.editBtn,
+                                                                ...(isEditingRow
+                                                                    ? styles.editBtnActive
+                                                                    : null),
+                                                            }}
+                                                            onClick={() =>
+                                                                setEditingRowId((prev) =>
+                                                                    prev === c.id ? null : c.id
+                                                                )
                                                             }
-                                                            style={{ fontSize: fontSize.md }}
-                                                        />
-                                                    </button>
+                                                            aria-label={`Edit ${c.caseNumber}`}
+                                                            title={
+                                                                isEditingRow
+                                                                    ? "Done editing"
+                                                                    : "Edit client / subclient"
+                                                            }
+                                                        >
+                                                            <i
+                                                                className={
+                                                                    isEditingRow
+                                                                        ? "ti ti-check"
+                                                                        : "ti ti-pencil"
+                                                                }
+                                                                style={{ fontSize: fontSize.md }}
+                                                            />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
                                                         style={{
