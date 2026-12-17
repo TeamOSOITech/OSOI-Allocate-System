@@ -435,7 +435,9 @@ async function processProductBulkRows(rows, orgId) {
       continue;
     }
 
-    const has_case_number = parseCaseNumberCell(row["Case Number"]);
+    const has_case_number = parseCaseNumberCell(
+      String(row["Case Number"] ?? "").trim() || (is_full_day ? "No" : ""),
+    );
     if (has_case_number === null) {
       results.push({
         identifier,
