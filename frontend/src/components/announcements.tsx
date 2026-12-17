@@ -871,9 +871,6 @@ function AnnouncementsPanelInner({
                                 const canChange = canPost && (isSuperAdmin || mine);
                                 return (
                                     <div key={a.id} style={s.item}>
-                                        {a.imageUrl && (
-                                            <img src={a.imageUrl} alt="" style={s.thumb} />
-                                        )}
                                         <div style={{ minWidth: 0, flex: 1 }}>
                                             <div style={s.badges}>
                                                 {a.status === "DRAFT" && (
@@ -913,6 +910,9 @@ function AnnouncementsPanelInner({
                                                     style={{ marginTop: 6 }}
                                                     dangerouslySetInnerHTML={{ __html: a.message }}
                                                 />
+                                            )}
+                                            {a.imageUrl && (
+                                                <img src={a.imageUrl} alt="" style={s.thumb} />
                                             )}
                                             {a.attachments.length > 0 && (
                                                 <div
@@ -1587,11 +1587,12 @@ function panelStyles(brand: string): Record<string, CSSProperties> {
             background: "#fff",
         },
         thumb: {
-            width: 84,
-            height: 84,
+            display: "block",
+            width: "100%",
+            maxWidth: 320,
+            height: "auto",
+            margin: "10px auto 0",
             borderRadius: radius.md,
-            objectFit: "cover",
-            flexShrink: 0,
         },
         badges: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 },
         badgeGrey: { ...chip, background: "#eef0f5", color: "#4b5563" },

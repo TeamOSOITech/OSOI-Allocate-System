@@ -966,16 +966,27 @@ const Products = () => {
                         onChange={(e) =>
                             setFormState((prev) => ({ ...prev, time_taken: e.target.value }))
                         }
-                        placeholder={formState.time_unit === "full_day" ? "8 hours" : "e.g. 20"}
+                        placeholder={formState.time_unit === "full_day" ? "8-12 hours" : "e.g. 20"}
                         type="number"
                         min="0"
                     />
                     <select
                         style={{ ...styles.formInput, flex: 1 }}
                         value={formState.time_unit}
-                        onChange={(e) =>
-                            setFormState((prev) => ({ ...prev, time_unit: e.target.value }))
-                        }
+                        onChange={(e) => {
+                            const unit = e.target.value;
+                            setFormState((prev) => ({
+                                ...prev,
+                                time_unit: unit,
+                                // Full Day defaults to "no case number" (still changeable)
+                                has_case_number:
+                                    unit === "full_day"
+                                        ? false
+                                        : prev.time_unit === "full_day"
+                                          ? true
+                                          : prev.has_case_number,
+                            }));
+                        }}
                         required
                     >
                         <option value="" disabled>

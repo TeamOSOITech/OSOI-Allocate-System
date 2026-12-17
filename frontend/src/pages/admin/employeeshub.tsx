@@ -83,7 +83,7 @@ const s: Record<string, CSSProperties> = {
         padding: "12px 24px 10px",
         flexShrink: 0,
         position: "relative",
-        zIndex: 5,
+        zIndex: 60,
         background: "#eff4fa",
     },
     tab: {
@@ -110,7 +110,6 @@ const s: Record<string, CSSProperties> = {
         display: "flex",
         flexDirection: "column",
         position: "relative",
-        zIndex: 0,
     },
     loading: { padding: 24, color: "#7c8aa3", fontSize: fontSize.sm },
 };
