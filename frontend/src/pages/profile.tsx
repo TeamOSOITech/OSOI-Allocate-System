@@ -8543,6 +8543,32 @@ function BlueWorkSummary({ employeeId }: { employeeId: string | null }) {
     const [loading, setLoading] = useState(true);
     const [err, setErr] = useState("");
     const [tick, setTick] = useState(0);
+    const [rate, setRate] = useState<number | null>(null);
+    const [openDay, setOpenDay] = useState("");
+    const [showAll, setShowAll] = useState(false);
+
+    // Completion rate = duties ticked / duties allocated, up to today
+    useEffect(() => {
+        let cancelled = false;
+        setRate(null);
+        const q = employeeId ? `?employeeId=${encodeURIComponent(employeeId)}` : "";
+        authFetch(`${API_BASE}/api/blue/my-allocations${q}`, { cache: "no-store" })
+            .then((r) => safeJson(r))
+            .then((j) => {
+                let all = 0;
+                let done = 0;
+                for (const d of j?.data?.days || []) {
+                    if (d.workDate > j.data.today) continue;
+                    all += d.services.length;
+                    done += d.services.filter((x: string) => d.done.includes(x)).length;
+                }
+                if (!cancelled && all) setRate(Math.round((done / all) * 100));
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [employeeId, tick]);
 
     // reload after the Submit Work popup saves
     useEffect(() => {
@@ -8693,41 +8719,58 @@ function BlueWorkSummary({ employeeId }: { employeeId: string | null }) {
                     {[
                         {
                             v: submissions.length,
-                            l: submissions.length === 1 ? "day submitted" : "days submitted",
+                            l: "Days Submitted",
+                            icon: "ti-calendar-check",
                             bg: "#EEF2FF",
-                            fg: "#3730A3",
+                            fg: "#4F46E5",
                         },
                         {
                             v: totalServices,
-                            l: totalServices === 1 ? "service done" : "services done",
+                            l: "Services Done",
+                            icon: "ti-circle-check",
                             bg: "#ECFDF5",
                             fg: "#047857",
+                        },
+                        {
+                            v: rate === null ? "—" : `${rate}%`,
+                            l: "Completion Rate",
+                            icon: "ti-chart-bar",
+                            bg: "#EEF2FF",
+                            fg: "#4F46E5",
                         },
                     ].map((t) => (
                         <div
                             key={t.l}
                             style={{
+                                flex: "1 1 140px",
                                 display: "flex",
-                                alignItems: "baseline",
-                                gap: 8,
-                                padding: "6px 12px",
+                                alignItems: "center",
+                                gap: 12,
+                                padding: "10px 12px",
                                 borderRadius: 12,
                                 background: t.bg,
                             }}
                         >
-                            <span
-                                style={{
-                                    fontSize: 18,
-                                    fontWeight: 800,
-                                    color: t.fg,
-                                    lineHeight: 1,
-                                }}
-                            >
-                                {t.v}
-                            </span>
-                            <span style={{ fontSize: 11.5, color: "#4B5563", fontWeight: 600 }}>
-                                {t.l}
-                            </span>
+                            <i
+                                className={`ti ${t.icon}`}
+                                aria-hidden="true"
+                                style={{ fontSize: 24, color: t.fg }}
+                            />
+                            <div>
+                                <div
+                                    style={{
+                                        fontSize: 18,
+                                        fontWeight: 800,
+                                        color: "#17181C",
+                                        lineHeight: 1.1,
+                                    }}
+                                >
+                                    {t.v}
+                                </div>
+                                <div style={{ fontSize: 11.5, color: "#4B5563", fontWeight: 600 }}>
+                                    {t.l}
+                                </div>
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -8782,84 +8825,144 @@ function BlueWorkSummary({ employeeId }: { employeeId: string | null }) {
                 </div>
             )}
 
-            {/* day-by-day history */}
+            {/* submission history */}
             {submissions.length > 0 && (
-                <div style={{ marginTop: 10 }}>
-                    {submissions.map((s, i) => {
-                        const d = parts(s.workDate);
-                        const isToday = s.workDate === today;
-                        return (
-                            <div
-                                key={s.workDate}
+                <div style={{ marginTop: 12 }}>
+                    <div
+                        style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            marginBottom: 8,
+                        }}
+                    >
+                        <div
+                            style={{
+                                fontSize: 13,
+                                fontWeight: 700,
+                                color: "#17181C",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                            }}
+                        >
+                            <i className="ti ti-history" aria-hidden="true" /> Submission History
+                        </div>
+                        {submissions.length > 5 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowAll((v) => !v)}
                                 style={{
-                                    display: "flex",
-                                    gap: 12,
-                                    padding: "10px 0",
-                                    borderTop: i === 0 ? "none" : "1px solid #F1F2F6",
-                                    alignItems: "flex-start",
+                                    border: "none",
+                                    background: "transparent",
+                                    color: "#4F46E5",
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    cursor: "pointer",
                                 }}
                             >
-                                <div
-                                    style={{
-                                        flex: "0 0 44px",
-                                        width: 44,
-                                        padding: "5px 0",
-                                        borderRadius: 10,
-                                        textAlign: "center",
-                                        background: isToday ? "#DCFCE7" : "#EEF2FF",
-                                        color: isToday ? "#166534" : "#3730A3",
-                                    }}
-                                >
-                                    <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.1 }}>
-                                        {d.day}
-                                    </div>
-                                    <div style={{ fontSize: 10, fontWeight: 700 }}>{d.month}</div>
-                                </div>
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div
+                                {showAll ? "Show Less" : "View All"}
+                            </button>
+                        )}
+                    </div>
+                    <div
+                        style={{
+                            border: "1px solid #EEF0F8",
+                            borderRadius: 12,
+                            overflow: "hidden",
+                        }}
+                    >
+                        <div
+                            style={{
+                                display: "grid",
+                                gridTemplateColumns: "1fr 1fr 100px",
+                                padding: "7px 14px",
+                                background: "#EEF2FF",
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: "#3D4459",
+                            }}
+                        >
+                            <span>Date</span>
+                            <span>Services</span>
+                            <span>Status</span>
+                        </div>
+                        {(showAll ? submissions : submissions.slice(0, 5)).map((s) => {
+                            const d = parts(s.workDate);
+                            const open = openDay === s.workDate;
+                            return (
+                                <div key={s.workDate} style={{ borderTop: "1px solid #EEF0F8" }}>
+                                    <button
+                                        type="button"
+                                        aria-expanded={open}
+                                        onClick={() => setOpenDay(open ? "" : s.workDate)}
                                         style={{
-                                            fontSize: 11.5,
-                                            color: "#767F92",
-                                            marginBottom: 6,
+                                            display: "grid",
+                                            gridTemplateColumns: "1fr 1fr 100px",
+                                            alignItems: "center",
+                                            width: "100%",
+                                            padding: "7px 14px",
+                                            border: "none",
+                                            background: "transparent",
+                                            textAlign: "left",
+                                            cursor: "pointer",
+                                            fontFamily: "inherit",
+                                            fontSize: 12,
+                                            color: "#3D4459",
                                         }}
                                     >
-                                        <span style={{ fontWeight: 700, color: "#3D4459" }}>
-                                            {isToday ? "Today" : d.weekday}
-                                        </span>{" "}
-                                        · {s.services.length}{" "}
-                                        {s.services.length === 1 ? "service" : "services"}
-                                    </div>
-                                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                        {s.services.map((n) => (
-                                            <span key={n} style={pill("#F3F4F8", "#374151")}>
+                                        <span>
+                                            {d.day} {d.month}, {d.weekday}
+                                        </span>
+                                        <span>
+                                            {s.services.length}{" "}
+                                            {s.services.length === 1 ? "service" : "services"}
+                                        </span>
+                                        <span>
+                                            <span style={pill("#DCFCE7", "#166534")}>
                                                 <i
-                                                    className="ti ti-check"
+                                                    className="ti ti-circle-check"
                                                     aria-hidden="true"
-                                                    style={{ color: "#16A34A" }}
                                                 />
-                                                {n}
+                                                Submitted
                                             </span>
-                                        ))}
-                                    </div>
-                                    {s.note && (
-                                        <div
-                                            style={{
-                                                marginTop: 8,
-                                                padding: "6px 10px",
-                                                borderLeft: "3px solid #C7D2FE",
-                                                background: "#FAFBFF",
-                                                borderRadius: "0 8px 8px 0",
-                                                fontSize: 11.5,
-                                                color: "#5B6479",
-                                            }}
-                                        >
-                                            {s.note}
+                                        </span>
+                                    </button>
+                                    {open && (
+                                        <div style={{ padding: "0 14px 10px" }}>
+                                            <div
+                                                style={{
+                                                    display: "flex",
+                                                    gap: 6,
+                                                    flexWrap: "wrap",
+                                                }}
+                                            >
+                                                {s.services.map((n) => (
+                                                    <span
+                                                        key={n}
+                                                        style={pill("#F3F4F8", "#374151")}
+                                                    >
+                                                        {n}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            {s.note && (
+                                                <div
+                                                    style={{
+                                                        marginTop: 8,
+                                                        fontSize: 11.5,
+                                                        color: "#5B6479",
+                                                    }}
+                                                >
+                                                    {s.note}
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
-                            </div>
-                        );
-                    })}
+                            );
+                        })}
+                    </div>
                 </div>
             )}
         </div>
