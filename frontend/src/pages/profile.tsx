@@ -304,11 +304,23 @@ type CaseRow = {
     returnedAt?: string | null;
 };
 
-function notAcceptedNote(reason?: string | null) {
+// Not accepted within the time limit: on the allocation day it reads
+// "You missed" (Today tab); from the next day it is history in Past.
+function isNotAcceptedToday(c: { allocatedAt?: string | null; workDate?: string | null }) {
+    return allocDay(c.allocatedAt, c.workDate) === todayStr();
+}
+function notAcceptedLabel(c: {
+    allocatedAt?: string | null;
+    workDate?: string | null;
+    returnReason?: string | null;
+}) {
+    if (c.returnReason === "DECLINED") return "Declined";
+    return isNotAcceptedToday(c) ? "You missed" : "Not accepted";
+}
+function notAcceptedNote(reason?: string | null, today = false) {
     if (reason === "DECLINED") return "You declined · returned to pool";
-    if (reason === "NOT_ACCEPTED_AUTO_RETURN")
-        return "Allocated, not accepted in time · returned to pool";
-    return "Allocated, but not accepted · returned to pool";
+    if (today) return "You didn't accept this in time · returned to pool";
+    return "Was allocated to you, but not accepted · returned to pool";
 }
 
 function isSubmitted(c: CaseRow) {
@@ -1376,6 +1388,17 @@ export default function Profile({ onLogout }: ProfileProps) {
         [rawMissedCases, carriedBackIds]
     );
 
+    // Not accepted in time TODAY -> Today tab ("You missed"); from tomorrow
+    // it moves to Past by itself because the allocation day changes.
+    const missedTodayCases = useMemo(
+        () => missedCases.filter((c) => c.wasAccepted === false && isNotAcceptedToday(c)),
+        [missedCases]
+    );
+    const missedPastCases = useMemo(
+        () => missedCases.filter((c) => !(c.wasAccepted === false && isNotAcceptedToday(c))),
+        [missedCases]
+    );
+
     // NEW: Past Allocation = real past cases + the ones I left pending
     // (read-only history rows, newest first).
     // FIX: newest allocation first, with the "left pending" history rows mixed
@@ -1388,11 +1411,11 @@ export default function Profile({ onLogout }: ProfileProps) {
             const w = Date.parse(`${c.workDate || ""}T00:00:00`);
             return Number.isNaN(w) ? 0 : w;
         };
-        return [...pastCases, ...missedCases].sort(
+        return [...pastCases, ...missedPastCases].sort(
             (a, b) => stamp(b) - stamp(a) || (b.caseNumber || "").localeCompare(a.caseNumber || "")
         );
-    }, [pastCases, missedCases]);
-    const baseRows = activeTab === "today" ? todaysCases : pastRows;
+    }, [pastCases, missedPastCases]);
+    const baseRows = activeTab === "today" ? [...todaysCases, ...missedTodayCases] : pastRows;
 
     const filteredRows = useMemo(() => {
         return baseRows.filter((c) => {
@@ -1429,7 +1452,10 @@ export default function Profile({ onLogout }: ProfileProps) {
         const today = todayStr();
         const q = search.trim().toLowerCase();
         // returned-to-pool counts are history: Past tab only
-        const source = activeTab === "today" ? myCounts : [...myCountsPast, ...missedCounts];
+        const source =
+            activeTab === "today"
+                ? [...myCountsPast, ...missedCounts.filter((m) => m.wasAccepted === false)]
+                : [...myCountsPast, ...missedCounts];
         return (
             source
                 .filter((m) =>
@@ -1525,15 +1551,15 @@ export default function Profile({ onLogout }: ProfileProps) {
         // with me are left out of the Past Received + Completed numbers.
         const countable = pastCases.filter((c) => !carriedBackIds.has(String(c.id)));
         const submitted = countable.filter(isSubmitted).length;
-        const pending = countable.length - submitted + missedCases.length + waiting;
+        const pending = countable.length - submitted + missedPastCases.length + waiting;
         return {
-            total: countable.length + missedCases.length + waiting,
-            withNo: countable.length + missedCases.length,
+            total: countable.length + missedPastCases.length + waiting,
+            withNo: countable.length + missedPastCases.length,
             waiting,
             submitted,
             pending,
         };
-    }, [pastCases, missedCases, missedCounts, myCountsPast, carriedBackIds]);
+    }, [pastCases, missedPastCases, missedCounts, myCountsPast, carriedBackIds]);
 
     // Numbers for the 5 cards at the top, for the period picked in the
     // Daily / Monthly dropdown:
@@ -4229,7 +4255,11 @@ export default function Profile({ onLogout }: ProfileProps) {
                                             <span style={styles.countsBadge}>
                                                 {filteredCounts.reduce(
                                                     (sum, m) =>
-                                                        sum + (m.countDone ? 0 : m.remaining),
+                                                        sum +
+                                                        (m.countDone ||
+                                                        (activeTab === "today" && m.missed)
+                                                            ? 0
+                                                            : m.remaining),
                                                     0
                                                 )}{" "}
                                                 pending
@@ -4415,7 +4445,9 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                                         {mc.missed
                                                                                             ? mc.wasAccepted ===
                                                                                               false
-                                                                                                ? "Not accepted"
+                                                                                                ? notAcceptedLabel(
+                                                                                                      mc
+                                                                                                  )
                                                                                                 : "Not submitted"
                                                                                             : done
                                                                                               ? "All added"
@@ -4758,7 +4790,9 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                             >
                                                                                 {c.wasAccepted ===
                                                                                 false
-                                                                                    ? "Not accepted"
+                                                                                    ? notAcceptedLabel(
+                                                                                          c
+                                                                                      )
                                                                                     : "Missed"}
                                                                             </span>
                                                                             <div
@@ -4769,7 +4803,10 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                                 {c.wasAccepted ===
                                                                                 false
                                                                                     ? notAcceptedNote(
-                                                                                          c.returnReason
+                                                                                          c.returnReason,
+                                                                                          isNotAcceptedToday(
+                                                                                              c
+                                                                                          )
                                                                                       )
                                                                                     : "Not submitted · returned to pool"}
                                                                             </div>
@@ -9141,7 +9178,7 @@ function MobileRow({
                 >
                     {c.missed
                         ? c.wasAccepted === false
-                            ? "Not accepted"
+                            ? notAcceptedLabel(c)
                             : "Missed"
                         : submitted
                           ? "Submitted"
@@ -9172,7 +9209,7 @@ function MobileRow({
             {c.missed ? (
                 <div style={styles.smallMuted}>
                     {c.wasAccepted === false
-                        ? notAcceptedNote(c.returnReason)
+                        ? notAcceptedNote(c.returnReason, isNotAcceptedToday(c))
                         : "Assigned to you but left pending — returned to pool"}
                 </div>
             ) : readOnly ? null : isOpenQuery(c) ? (
