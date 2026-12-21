@@ -14,6 +14,7 @@ import { useRoleLabels } from "../context/roleLabelsContext";
 import { useOrgSettings } from "../context/orgsettings";
 import { useCollarMode } from "../context/collarmode";
 import BlueAllocationBlock from "./blue/allocationblock";
+import PersonalDetailsPanel from "../components/personalDetailsPanel";
 import AllocationAcceptancePopup from "../components/allocationacceptancepopup";
 
 const API_BASE = import.meta.env.VITE_API_URL;
@@ -837,6 +838,11 @@ export default function Profile({ onLogout }: ProfileProps) {
     const viewingRef = useRef<string | null>(null);
     const [viewingId, setViewingId] = useState<string | null>(null);
     const isViewingOther = !!viewingId && viewingId !== myId;
+    // Personal details + documents: View / Edit (own profile; Admin & HR for others)
+    const [personalMode, setPersonalMode] = useState<"view" | "edit" | null>(null);
+    const meRole = String(JSON.parse(localStorage.getItem("user") || "null")?.role || "");
+    const canOpenPersonal = !isViewingOther || meRole === "SUPER_ADMIN" || meRole === "HR";
+    const personalUserId = (isViewingOther ? viewingId : myId) || "";
     const [empList, setEmpList] = useState<SearchEmp[]>([]);
     const [empQuery, setEmpQuery] = useState("");
     const [empDropOpen, setEmpDropOpen] = useState(false);
@@ -3490,7 +3496,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                             alignSelf: isMobile ? "flex-start" : "flex-end",
                         }}
                     >
-                        {!isViewingOther && (
+                        {canOpenPersonal && personalUserId && (
                             <div
                                 style={{
                                     display: "flex",
@@ -3499,7 +3505,16 @@ export default function Profile({ onLogout }: ProfileProps) {
                                     alignSelf: isMobile ? "flex-start" : "flex-end",
                                 }}
                             >
-                                {editingProfile && (
+                                <button
+                                    type="button"
+                                    style={styles.editProfileBtn}
+                                    className="pf-btn pf-btn-outline"
+                                    onClick={() => setPersonalMode("view")}
+                                    title="View personal details and documents"
+                                >
+                                    <i className="ti ti-eye" aria-hidden="true" /> View
+                                </button>
+                                {editingProfile && !isViewingOther && (
                                     <button
                                         type="button"
                                         className="pf-btn pf-btn-outline"
@@ -3510,25 +3525,36 @@ export default function Profile({ onLogout }: ProfileProps) {
                                         Cancel
                                     </button>
                                 )}
-                                <button
-                                    type="button"
-                                    style={styles.editProfileBtn}
-                                    className="pf-btn pf-btn-outline"
-                                    disabled={savingProfile}
-                                    onClick={() =>
-                                        editingProfile
-                                            ? handleSaveProfile()
-                                            : setEditingProfile(true)
-                                    }
-                                >
-                                    {!editingProfile && <PencilIcon />}
-                                    {editingProfile
-                                        ? savingProfile
-                                            ? "Saving…"
-                                            : "Save"
-                                        : "Edit Profile"}
-                                </button>
+                                {!isViewingOther && (
+                                    <button
+                                        type="button"
+                                        style={styles.editProfileBtn}
+                                        className="pf-btn pf-btn-outline"
+                                        disabled={savingProfile}
+                                        onClick={() =>
+                                            editingProfile
+                                                ? handleSaveProfile()
+                                                : (setEditingProfile(true), setPersonalMode("edit"))
+                                        }
+                                    >
+                                        {!editingProfile && <PencilIcon />}
+                                        {editingProfile
+                                            ? savingProfile
+                                                ? "Saving…"
+                                                : "Save"
+                                            : "Edit Profile"}
+                                    </button>
+                                )}
                             </div>
+                        )}
+                        {personalMode && personalUserId && (
+                            <PersonalDetailsPanel
+                                key={`${personalUserId}-${personalMode}`}
+                                userId={personalUserId}
+                                name={name}
+                                mode={personalMode}
+                                onClose={() => setPersonalMode(null)}
+                            />
                         )}
                         {!isBlueMode && !isHr && (
                             <div

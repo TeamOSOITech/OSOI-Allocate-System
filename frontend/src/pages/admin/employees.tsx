@@ -5,6 +5,7 @@ import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import { authFetch } from "../../utils/authFetch";
 import { useRoleLabels } from "../../context/roleLabelsContext";
 import MyPendingApprovals from "../../components/mypendingapprovals";
+import PersonalDetailsPanel from "../../components/personalDetailsPanel";
 import { canBeReportingManager } from "../../utils/reportingHierarchy";
 //import Sidebar from "../../components/sidebar";
 
@@ -452,6 +453,9 @@ export default function Employees() {
     const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
 
     const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+    // personal details / documents panel (Global Admin + HR only)
+    const [personalMode, setPersonalMode] = useState<"view" | "edit" | null>(null);
+    const canSeePersonal = role === "SUPER_ADMIN" || role === "HR";
 
     // ---- Drawer edit mode ----
     // isEditingDrawer=false -> read-only view (opened via the expand icon).
@@ -2096,6 +2100,27 @@ export default function Employees() {
                                             </button>
                                         )}
 
+                                        {canSeePersonal && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    style={styles.drawerEditBtn}
+                                                    onClick={() => setPersonalMode("edit")}
+                                                >
+                                                    <i className="ti ti-file-plus" /> Add details
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    style={styles.drawerEditBtn}
+                                                    onClick={() => setPersonalMode("view")}
+                                                    title="View personal details"
+                                                    aria-label="View personal details"
+                                                >
+                                                    <i className="ti ti-eye" />
+                                                </button>
+                                            </>
+                                        )}
+
                                         {canResetPassword(selectedEmployee) && (
                                             <button
                                                 type="button"
@@ -2594,6 +2619,16 @@ export default function Employees() {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {personalMode && selectedEmployee && (
+                <PersonalDetailsPanel
+                    key={`${selectedEmployee.id}-${personalMode}`}
+                    userId={String(selectedEmployee.id)}
+                    name={selectedEmployee.name}
+                    mode={personalMode}
+                    onClose={() => setPersonalMode(null)}
+                />
             )}
 
             {/* Reset 2FA modal — Global Admin only */}

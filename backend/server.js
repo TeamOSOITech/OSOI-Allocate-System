@@ -254,6 +254,13 @@ app.use(
   loadRoute("roleLabels", "./src/modules/roleLabels/roleLabels.routes"),
 );
 app.use(
+  "/api/employee-personal",
+  loadRoute(
+    "employeePersonal",
+    "./src/modules/employeeDocuments/employeeDocuments.routes",
+  ),
+);
+app.use(
   "/api/employees",
   loadRoute("employees", "./src/modules/employees/employees.routes"),
 );

@@ -224,6 +224,7 @@ const HR_ALLOWED_PATHS = [
   "/api/organization",
   "/api/profile",
   "/api/employees",
+  "/api/employee-personal",
   "/api/options",
   "/api/teams",
   "/api/role-labels",

@@ -59,6 +59,29 @@ function decrypt(value, context) {
   ]).toString("utf8");
 }
 
+// Files: output is iv(12) + tag(16) + ciphertext, as one Buffer.
+function encryptBuffer(buf, context) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getKey(), iv);
+  cipher.setAAD(Buffer.from(context));
+  const body = Buffer.concat([cipher.update(buf), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]);
+}
+
+function decryptBuffer(raw, context) {
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    getKey(),
+    raw.subarray(0, 12),
+    {
+      authTagLength: 16,
+    },
+  );
+  decipher.setAAD(Buffer.from(context));
+  decipher.setAuthTag(raw.subarray(12, 28));
+  return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]);
+}
+
 const contextFor = (orgId, userId, column) => `${orgId}:${userId}:${column}`;
 
 function encryptIds(row, orgId, userId) {
@@ -75,6 +98,8 @@ module.exports = {
   ENCRYPTED_COLUMNS,
   encrypt,
   decrypt,
+  encryptBuffer,
+  decryptBuffer,
   isEncrypted,
   encryptIds,
   contextFor,
