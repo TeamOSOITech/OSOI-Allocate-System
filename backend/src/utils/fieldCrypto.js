@@ -13,6 +13,7 @@ const ENCRYPTED_COLUMNS = [
   "voter_id",
   "passport_no",
   "driving_licence_no",
+  "physically_handicapped", // health information, stored encrypted
 ];
 
 function getKey() {

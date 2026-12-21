@@ -105,6 +105,19 @@ const HR_FIELDS = {
     label: "Marriage Date",
     type: "date",
   },
+  physicallyHandicapped: {
+    column: "physically_handicapped",
+    label: "Physically Handicapped",
+    type: "text",
+    max: 10,
+    oneOf: ["Yes", "No"],
+  },
+  nationality: {
+    column: "nationality",
+    label: "Nationality",
+    type: "text",
+    max: 60,
+  },
   grade: { column: "grade", label: "Grade", type: "text", max: 30 },
   level: { column: "level", label: "Level", type: "text", max: 30 },
 

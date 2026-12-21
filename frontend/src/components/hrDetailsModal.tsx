@@ -27,6 +27,8 @@ export type HrDetails = {
     drivingLicenceValidUpto: string;
     maritalStatus: string;
     marriageDate: string;
+    physicallyHandicapped: string;
+    nationality: string;
     grade: string;
     level: string;
     applicationDate: string;
@@ -55,6 +57,8 @@ export const EMPTY_HR_DETAILS: HrDetails = {
     drivingLicenceValidUpto: "",
     maritalStatus: "",
     marriageDate: "",
+    physicallyHandicapped: "",
+    nationality: "",
     grade: "",
     level: "",
     applicationDate: "",
@@ -118,6 +122,13 @@ const SECTIONS: { title: string; icon: string; fields: FieldDef[] }[] = [
                 options: ["Single", "Married", "Divorced", "Widowed"],
             },
             { key: "marriageDate", label: "Marriage Date", type: "date" },
+            {
+                key: "physicallyHandicapped",
+                label: "Physically Handicapped",
+                type: "select",
+                options: ["Yes", "No"],
+            },
+            { key: "nationality", label: "Nationality", placeholder: "e.g. Indian", maxLength: 60 },
             { key: "grade", label: "Grade", maxLength: 30 },
             { key: "level", label: "Level", maxLength: 30 },
         ],

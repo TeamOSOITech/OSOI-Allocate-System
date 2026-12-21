@@ -49,6 +49,20 @@ const isProfessionalEmail = (email: string) => {
     return !BLOCKED_EMAIL_DOMAINS.includes(domain);
 };
 
+// Why an email is not acceptable ("" = it is fine). A name typed instead of an
+// email (no "@") gets its own, plain message.
+const emailProblem = (email: string): string => {
+    const v = email.trim();
+    if (!v) return "Please enter an email address.";
+    if (!v.includes("@"))
+        return "Please enter an email address (e.g. name@company.com), not a name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.toLowerCase()))
+        return "Please enter a valid email address (e.g. name@company.com).";
+    if (!isProfessionalEmail(v))
+        return "Please enter a company email address (Gmail, Yahoo, Outlook etc. are not allowed).";
+    return "";
+};
+
 // Password policy: at least 8 characters, containing at least one
 // uppercase letter (A-Z). Shared by the single Add User form and the
 // bulk-upload path so both enforce the exact same rule.
@@ -279,6 +293,8 @@ const HR_BULK_COLUMNS: Record<string, keyof HrDetails> = {
     "Driving Licence valid upto": "drivingLicenceValidUpto",
     "Marital Status": "maritalStatus",
     "Marriage Date": "marriageDate",
+    "Physically Handicapped": "physicallyHandicapped",
+    Nationality: "nationality",
     Grade: "grade",
     Level: "level",
     "Application Date": "applicationDate",
@@ -729,7 +745,11 @@ export default function AddUser() {
             return;
         }
         if (reportingManager && !EMAIL_RE.test(reportingManager)) {
-            setAddTeamError("Reporting Manager must be a valid email address.");
+            setAddTeamError(
+                reportingManager.includes("@")
+                    ? "Reporting Manager must be a valid email address."
+                    : "Please enter the manager's email address, not a name."
+            );
             return;
         }
 
@@ -963,12 +983,11 @@ export default function AddUser() {
                         return;
                     }
                 }
-                if (!isProfessionalEmail(u.email)) {
+                if (emailProblem(u.email)) {
                     preFailedResults.push({
                         email: u.email,
                         success: false,
-                        message:
-                            "Email must be a company domain (Gmail, Yahoo, Outlook etc. are not allowed).",
+                        message: emailProblem(u.email),
                     });
                     return;
                 }
@@ -1167,10 +1186,9 @@ export default function AddUser() {
             return;
         }
 
-        if (!isProfessionalEmail(formData.email)) {
-            setError(
-                "Please enter a professional company email (e.g. abc@osoitech.com). Gmail, Yahoo, Outlook etc. are not allowed."
-            );
+        const emailMsg = emailProblem(formData.email);
+        if (emailMsg) {
+            setError(emailMsg);
             return;
         }
 
@@ -1659,7 +1677,7 @@ export default function AddUser() {
                                             label now makes that expectation explicit instead
                                             of implying a free-text name is fine. */}
                                         <label style={labelStyle("reportingManager")}>
-                                            Reporting Manager Email
+                                            Reporting Manager
                                             {formData.role === "SUPER_ADMIN" ? "" : " *"}
                                         </label>
                                         <select
@@ -1704,10 +1722,9 @@ export default function AddUser() {
                                             styles={styles}
                                             placeholder="manager@yourcompany.com"
                                             onAdd={async (val) => {
-                                                if (!isProfessionalEmail(val)) {
-                                                    alert(
-                                                        "Please enter a valid company email address (Gmail, Yahoo, Outlook etc. are not allowed)."
-                                                    );
+                                                const problem = emailProblem(val);
+                                                if (problem) {
+                                                    alert(problem);
                                                     return;
                                                 }
                                                 setCustomManagers((prev) =>

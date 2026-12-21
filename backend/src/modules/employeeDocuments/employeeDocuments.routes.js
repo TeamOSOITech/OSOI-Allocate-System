@@ -2,7 +2,12 @@
 //
 //   GET    /api/employee-personal/:userId                  details + document list
 //   PUT    /api/employee-personal/:userId                  save addresses / emergency contact
-//   POST   /api/employee-personal/:userId/documents/:type  upload (AADHAAR | ADDRESS_PROOF | PAN)
+//   POST   /api/employee-personal/:userId/documents/:type  upload, type is one of DOC_TYPES below:
+//            Aadhaar card  = AADHAAR (front) + AADHAAR_BACK     (2 files)
+//            PAN card      = PAN                                (1 file)
+//            Address proof = ONE of: Aadhaar (ADDRESS_PROOF_AADHAAR + _BACK, 2 files),
+//                            Voter ID (ADDRESS_PROOF_VOTER_ID, 1 file),
+//                            Driving licence (ADDRESS_PROOF_LICENCE, 1 file)
 //   GET    /api/employee-personal/:userId/documents/:type/file   open the document
 //   DELETE /api/employee-personal/:userId/documents/:type
 //
@@ -27,13 +32,85 @@ const {
 const BUCKET = "employee-documents";
 const MANAGER_ROLES = ["SUPER_ADMIN", "HR"];
 const DOC_TYPES = {
-  AADHAAR: "Aadhaar card",
-  ADDRESS_PROOF: "Address proof",
+  AADHAAR: "Aadhaar card (front)",
+  AADHAAR_BACK: "Aadhaar card (back)",
   PAN: "PAN card",
+  ADDRESS_PROOF_AADHAAR: "Address proof - Aadhaar (front)",
+  ADDRESS_PROOF_AADHAAR_BACK: "Address proof - Aadhaar (back)",
+  ADDRESS_PROOF_VOTER_ID: "Address proof - Voter ID",
+  ADDRESS_PROOF_LICENCE: "Address proof - Driving licence",
+  ADDRESS_PROOF: "Address proof", // old single upload, view / delete only
 };
+// Address proof is ONE document kind. Uploading a file of one kind removes
+// files of any other kind (and the old single ADDRESS_PROOF upload).
+const ADDRESS_KIND = {
+  ADDRESS_PROOF_AADHAAR: "AADHAAR",
+  ADDRESS_PROOF_AADHAAR_BACK: "AADHAAR",
+  ADDRESS_PROOF_VOTER_ID: "VOTER_ID",
+  ADDRESS_PROOF_LICENCE: "LICENCE",
+};
+// Addresses are stored in the same encrypted text columns as before, as a JSON
+// string of the fields below (no DB change). Old plain-text addresses are read
+// back into "Address line 1".
+const ADDRESS_COLS = {
+  permanentAddress: { col: "permanent_address", label: "Permanent address" },
+  temporaryAddress: { col: "temporary_address", label: "Current address" },
+};
+const ADDRESS_FIELDS = {
+  country: 60,
+  line1: 150,
+  line2: 150,
+  city: 80,
+  state: 80,
+  pincode: 10,
+};
+const emptyAddress = () =>
+  Object.fromEntries(Object.keys(ADDRESS_FIELDS).map((k) => [k, ""]));
+
+function parseAddress(plain) {
+  const out = emptyAddress();
+  const s = String(plain || "").trim();
+  if (!s) return out;
+  if (s.startsWith("{")) {
+    try {
+      const o = JSON.parse(s);
+      for (const k of Object.keys(ADDRESS_FIELDS))
+        out[k] = typeof o?.[k] === "string" ? o[k] : "";
+      return out;
+    } catch {
+      /* fall through: treat as plain text */
+    }
+  }
+  out.line1 = s.slice(0, ADDRESS_FIELDS.line1);
+  return out;
+}
+
+// -> { address } or { error }
+function cleanAddress(input, label) {
+  const a = emptyAddress();
+  for (const [k, max] of Object.entries(ADDRESS_FIELDS)) {
+    const v = String(input?.[k] ?? "").trim();
+    if (v.length > max) return { error: `${label}: ${k} is too long.` };
+    a[k] = v;
+  }
+  // Country alone (the form pre-fills it) does not count as an address.
+  const filled = Object.keys(ADDRESS_FIELDS).some(
+    (k) => k !== "country" && a[k],
+  );
+  if (!filled) return { address: null };
+  if (!a.line1 || !a.city || !a.state || !a.pincode)
+    return {
+      error: `${label}: enter Address line 1, City, State and Pincode.`,
+    };
+  const india = !a.country || /^india$/i.test(a.country);
+  if (india && !/^[1-9][0-9]{5}$/.test(a.pincode))
+    return { error: `${label}: enter a valid 6-digit Pincode.` };
+  if (!india && !/^[A-Za-z0-9 -]{3,10}$/.test(a.pincode))
+    return { error: `${label}: enter a valid Pincode.` };
+  return { address: a };
+}
+
 const TEXT_FIELDS = {
-  permanentAddress: { col: "permanent_address", max: 500 },
-  temporaryAddress: { col: "temporary_address", max: 500 },
   emergencyContactName: { col: "emergency_contact_name", max: 100 },
   emergencyContactRelation: { col: "emergency_contact_relation", max: 50 },
   emergencyContactNumber: { col: "emergency_contact_number", max: 20 },
@@ -157,6 +234,11 @@ router.get("/:userId", authenticate, guard, async (req, res) => {
     for (const [key, { col }] of Object.entries(TEXT_FIELDS)) {
       details[key] = d.data?.[col] ? decrypt(d.data[col], ctx(req, col)) : "";
     }
+    for (const [key, { col }] of Object.entries(ADDRESS_COLS)) {
+      details[key] = parseAddress(
+        d.data?.[col] ? decrypt(d.data[col], ctx(req, col)) : "",
+      );
+    }
     const documents = (f.data || []).map((r) => ({
       type: r.doc_type,
       label: DOC_TYPES[r.doc_type] || r.doc_type,
@@ -189,6 +271,13 @@ router.put("/:userId", authenticate, guard, async (req, res) => {
         return fail(res, 400, "Enter a valid emergency contact number.");
       row[col] = v ? encrypt(v, ctx(req, col)) : null;
     }
+    for (const [key, { col, label }] of Object.entries(ADDRESS_COLS)) {
+      const r = cleanAddress(req.body?.[key], label);
+      if (r.error) return fail(res, 400, r.error);
+      row[col] = r.address
+        ? encrypt(JSON.stringify(r.address), ctx(req, col))
+        : null;
+    }
     const { error } = await supabase
       .from("employee_personal_details")
       .upsert(row, { onConflict: "organization_id,user_id" });
@@ -212,6 +301,8 @@ router.post(
     try {
       const type = String(req.params.type).toUpperCase();
       if (!DOC_TYPES[type]) return fail(res, 400, "Unknown document type.");
+      if (type === "ADDRESS_PROOF")
+        return fail(res, 400, "Choose the address proof type first.");
       if (!req.file) return fail(res, 400, "Choose a file to upload.");
       const kind = sniff(req.file.buffer);
       if (!kind)
@@ -224,12 +315,10 @@ router.post(
       const org = String(req.user.organizationId);
       const path = `${org}/${req.targetId}/${type}-${crypto.randomUUID()}.bin`;
       const secret = encryptBuffer(req.file.buffer, ctx(req, `doc:${type}`));
-      const up = await supabase.storage
-        .from(BUCKET)
-        .upload(path, secret, {
-          contentType: "application/octet-stream",
-          upsert: false,
-        });
+      const up = await supabase.storage.from(BUCKET).upload(path, secret, {
+        contentType: "application/octet-stream",
+        upsert: false,
+      });
       if (up.error) throw up.error;
 
       const prev = await supabase
@@ -263,6 +352,35 @@ router.post(
       }
       if (prev.data?.storage_path)
         await supabase.storage.from(BUCKET).remove([prev.data.storage_path]);
+
+      // Address proof: keep only one kind (Aadhaar / Voter ID / Licence).
+      if (ADDRESS_KIND[type]) {
+        const { data: others, error: oErr } = await supabase
+          .from("employee_documents")
+          .select("doc_type, storage_path")
+          .eq("organization_id", org)
+          .eq("user_id", req.targetId)
+          .like("doc_type", "ADDRESS_PROOF%");
+        if (oErr) throw oErr;
+        const stale = (others || []).filter(
+          (r) => ADDRESS_KIND[r.doc_type] !== ADDRESS_KIND[type],
+        );
+        if (stale.length) {
+          await supabase.storage
+            .from(BUCKET)
+            .remove(stale.map((r) => r.storage_path));
+          const { error: dErr } = await supabase
+            .from("employee_documents")
+            .delete()
+            .eq("organization_id", org)
+            .eq("user_id", req.targetId)
+            .in(
+              "doc_type",
+              stale.map((r) => r.doc_type),
+            );
+          if (dErr) throw dErr;
+        }
+      }
       await logAccess(req, "UPLOAD", type);
       res.json({ success: true });
     } catch (err) {

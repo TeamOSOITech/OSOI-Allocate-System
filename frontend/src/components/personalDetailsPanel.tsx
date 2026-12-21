@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { authFetch } from "../utils/authFetch";
@@ -13,27 +14,87 @@ import { fontSize, fontWeight, radius } from "../styles/theme";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 
+type Address = {
+    country: string;
+    line1: string;
+    line2: string;
+    city: string;
+    state: string;
+    pincode: string;
+};
+type AddrKey = "permanentAddress" | "temporaryAddress";
 type Details = {
-    permanentAddress: string;
-    temporaryAddress: string;
+    permanentAddress: Address;
+    temporaryAddress: Address;
     emergencyContactName: string;
     emergencyContactRelation: string;
     emergencyContactNumber: string;
 };
+type EmergencyKey = "emergencyContactName" | "emergencyContactRelation" | "emergencyContactNumber";
 type Doc = { type: string; label: string; fileName: string; size: number; uploadedAt: string };
 
+const emptyAddr = (): Address => ({
+    country: "India",
+    line1: "",
+    line2: "",
+    city: "",
+    state: "",
+    pincode: "",
+});
+// Accepts the new object, or an old plain-text address (goes into line 1).
+const normAddr = (v: unknown): Address => {
+    const base = emptyAddr();
+    if (typeof v === "string") return { ...base, line1: v };
+    if (v && typeof v === "object") {
+        const o = v as Partial<Address>;
+        const a: Address = {
+            country: o.country ?? "",
+            line1: o.line1 ?? "",
+            line2: o.line2 ?? "",
+            city: o.city ?? "",
+            state: o.state ?? "",
+            pincode: o.pincode ?? "",
+        };
+        // a brand-new (empty) address starts with the default country
+        return Object.values(a).every((x) => !x) ? base : a;
+    }
+    return base;
+};
 const EMPTY: Details = {
-    permanentAddress: "",
-    temporaryAddress: "",
+    permanentAddress: emptyAddr(),
+    temporaryAddress: emptyAddr(),
     emergencyContactName: "",
     emergencyContactRelation: "",
     emergencyContactNumber: "",
 };
-const DOC_SLOTS = [
-    { type: "AADHAAR", label: "Aadhaar card" },
-    { type: "ADDRESS_PROOF", label: "Address proof" },
-    { type: "PAN", label: "PAN card" },
+type FileSlot = { type: string; sub?: string };
+// Aadhaar card = 2 files (front + back), PAN card = 1 file.
+const AADHAAR_FILES: FileSlot[] = [
+    { type: "AADHAAR", sub: "Front side" },
+    { type: "AADHAAR_BACK", sub: "Back side" },
 ];
+const PAN_FILES: FileSlot[] = [{ type: "PAN" }];
+// Address proof: pick the document first, then attach it.
+// Aadhaar = 2 files, Voter ID = 1 file, Driving licence = 1 file.
+const ADDRESS_OPTIONS: { value: string; label: string; files: FileSlot[] }[] = [
+    {
+        value: "AADHAAR",
+        label: "Aadhaar card",
+        files: [
+            { type: "ADDRESS_PROOF_AADHAAR", sub: "Front side" },
+            { type: "ADDRESS_PROOF_AADHAAR_BACK", sub: "Back side" },
+        ],
+    },
+    { value: "VOTER_ID", label: "Voter ID", files: [{ type: "ADDRESS_PROOF_VOTER_ID" }] },
+    {
+        value: "LICENCE",
+        label: "Driving licence",
+        files: [{ type: "ADDRESS_PROOF_LICENCE" }],
+    },
+];
+const RELATION_PRESETS = ["Father", "Mother", "Spouse"];
+// "" = nothing chosen, preset name, or "Other" (then the person types it).
+const relationMode = (v: string) => (!v ? "" : RELATION_PRESETS.includes(v) ? v : "Other");
 const MAX_BYTES = 5 * 1024 * 1024;
 
 const fmtDate = (iso: string) => {
@@ -60,6 +121,8 @@ export default function PersonalDetailsPanel({
     const [busyDoc, setBusyDoc] = useState("");
     const [error, setError] = useState("");
     const [note, setNote] = useState("");
+    const [addrOpt, setAddrOpt] = useState("");
+    const [relSel, setRelSel] = useState("");
 
     const base = `${API_BASE}/api/employee-personal/${encodeURIComponent(userId)}`;
 
@@ -71,7 +134,13 @@ export default function PersonalDetailsPanel({
             const json = await res.json().catch(() => ({}));
             if (!res.ok || json.success === false)
                 throw new Error(json.message || "Could not load details.");
-            setDetails({ ...EMPTY, ...json.data.details });
+            setDetails({
+                ...EMPTY,
+                ...json.data.details,
+                permanentAddress: normAddr(json.data.details?.permanentAddress),
+                temporaryAddress: normAddr(json.data.details?.temporaryAddress),
+            });
+            setRelSel(relationMode(String(json.data.details?.emergencyContactRelation || "")));
             setDocs(json.data.documents || []);
         } catch (e: any) {
             setError(e?.message || "Could not load details.");
@@ -85,15 +154,29 @@ export default function PersonalDetailsPanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [userId]);
 
+    // Whatever address proof is already uploaded decides the selected type.
+    useEffect(() => {
+        const found = ADDRESS_OPTIONS.find((o) =>
+            o.files.some((f) => docs.some((d) => d.type === f.type))
+        );
+        if (found) setAddrOpt(found.value);
+    }, [docs]);
+
     useEffect(() => {
         const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
         window.addEventListener("keydown", h);
         return () => window.removeEventListener("keydown", h);
     }, [onClose]);
 
-    const set = (k: keyof Details, v: string) => setDetails((d) => ({ ...d, [k]: v }));
+    const set = (k: EmergencyKey, v: string) => setDetails((d) => ({ ...d, [k]: v }));
+    const setAddr = (which: AddrKey, k: keyof Address, v: string) =>
+        setDetails((d) => ({ ...d, [which]: { ...d[which], [k]: v } }));
 
     const save = async () => {
+        if (relSel === "Other" && !details.emergencyContactRelation.trim()) {
+            setError("Enter the relation of the emergency contact.");
+            return;
+        }
         setSaving(true);
         setError("");
         setNote("");
@@ -174,43 +257,195 @@ export default function PersonalDetailsPanel({
         }
     };
 
+    // One file row (name + View / Upload / Replace / Delete) for a document type.
+    const renderFile = (type: string, fullLabel: string, sub?: string, legacy = false) => {
+        const doc = docs.find((d) => d.type === type);
+        const busy = busyDoc === type;
+        return (
+            <div key={type} style={s.fileRow}>
+                {sub && <div style={s.fileSub}>{sub}</div>}
+                <div
+                    style={{
+                        ...s.muted,
+                        marginTop: 2,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                    }}
+                >
+                    {doc
+                        ? `${doc.fileName || "Uploaded"} · ${fmtDate(doc.uploadedAt)}`
+                        : "Not uploaded"}
+                </div>
+                <div style={s.docActions}>
+                    {doc && (
+                        <button type="button" style={s.btn} onClick={() => openDoc(type)}>
+                            <i className="ti ti-eye" aria-hidden="true" /> View
+                        </button>
+                    )}
+                    {editing && !legacy && (
+                        <label style={{ ...s.btn, opacity: busy ? 0.6 : 1 }}>
+                            <i className="ti ti-upload" aria-hidden="true" />
+                            {busy ? "Uploading…" : doc ? "Replace" : "Upload"}
+                            <input
+                                type="file"
+                                accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                style={{ display: "none" }}
+                                disabled={busy}
+                                onChange={(e) => {
+                                    upload(type, e.target.files?.[0]);
+                                    e.target.value = "";
+                                }}
+                            />
+                        </label>
+                    )}
+                    {editing && doc && (
+                        <button
+                            type="button"
+                            style={{ ...s.btn, color: "#b42318", background: "#fdecea" }}
+                            disabled={busy}
+                            onClick={() => remove(type, fullLabel)}
+                            aria-label={`Delete ${fullLabel}`}
+                        >
+                            <i className="ti ti-trash" />
+                        </button>
+                    )}
+                </div>
+            </div>
+        );
+    };
+
+    const addrChoice = ADDRESS_OPTIONS.find((o) => o.value === addrOpt);
+    const legacyAddr = docs.find((d) => d.type === "ADDRESS_PROOF");
+    // docs of a different address proof kind exist (they get replaced on upload)
+    const hasOtherAddrDocs =
+        !!addrChoice &&
+        ADDRESS_OPTIONS.some(
+            (o) => o.value !== addrOpt && o.files.some((f) => docs.some((d) => d.type === f.type))
+        );
+
     const Field = ({
         label,
         k,
-        area,
         placeholder,
     }: {
         label: string;
-        k: keyof Details;
-        area?: boolean;
+        k: EmergencyKey;
         placeholder?: string;
     }) => (
         <label style={s.field}>
             <span style={s.label}>{label}</span>
             {editing ? (
-                area ? (
-                    <textarea
-                        style={{ ...s.input, minHeight: 110, resize: "vertical" }}
-                        value={details[k]}
-                        maxLength={500}
-                        placeholder={placeholder}
-                        onChange={(e) => set(k, e.target.value)}
-                    />
-                ) : (
-                    <input
-                        style={s.input}
-                        value={details[k]}
-                        maxLength={k === "emergencyContactNumber" ? 20 : 100}
-                        placeholder={placeholder}
-                        inputMode={k === "emergencyContactNumber" ? "tel" : undefined}
-                        onChange={(e) => set(k, e.target.value)}
-                    />
-                )
+                <input
+                    style={s.input}
+                    value={details[k]}
+                    maxLength={k === "emergencyContactNumber" ? 20 : 100}
+                    placeholder={placeholder}
+                    inputMode={k === "emergencyContactNumber" ? "tel" : undefined}
+                    onChange={(e) => set(k, e.target.value)}
+                />
             ) : (
                 <span style={s.value}>{details[k] || "—"}</span>
             )}
         </label>
     );
+
+    // Relation: Father / Mother / Spouse / Other (Other shows a text box).
+    const renderRelation = () => (
+        <label style={s.field}>
+            <span style={s.label}>Relation</span>
+            {editing ? (
+                <>
+                    <select
+                        style={s.input}
+                        value={relSel}
+                        onChange={(e) => {
+                            const v = e.target.value;
+                            setRelSel(v);
+                            // a preset is the value itself; "Other" starts empty
+                            set("emergencyContactRelation", RELATION_PRESETS.includes(v) ? v : "");
+                        }}
+                    >
+                        <option value="">Select relation…</option>
+                        {RELATION_PRESETS.map((r) => (
+                            <option key={r} value={r}>
+                                {r}
+                            </option>
+                        ))}
+                        <option value="Other">Other</option>
+                    </select>
+                    {relSel === "Other" && (
+                        <input
+                            style={{ ...s.input, marginTop: 8 }}
+                            value={details.emergencyContactRelation}
+                            maxLength={50}
+                            placeholder="Type the relation (e.g. Brother, Friend)"
+                            autoFocus
+                            onChange={(e) => set("emergencyContactRelation", e.target.value)}
+                        />
+                    )}
+                </>
+            ) : (
+                <span style={s.value}>{details.emergencyContactRelation || "—"}</span>
+            )}
+        </label>
+    );
+
+    // Country / Address line 1 / Address line 2 / City / State / Pincode
+    const renderAddress = (title: string, which: AddrKey, extra?: ReactNode) => {
+        const a = details[which];
+        const f = (key: keyof Address, label: string, placeholder?: string) => (
+            <label style={s.field}>
+                <span style={s.label}>{label}</span>
+                {editing ? (
+                    <input
+                        style={s.input}
+                        value={a[key]}
+                        maxLength={
+                            key === "pincode"
+                                ? 10
+                                : key === "country"
+                                  ? 60
+                                  : key === "city" || key === "state"
+                                    ? 80
+                                    : 150
+                        }
+                        placeholder={placeholder}
+                        inputMode={key === "pincode" ? "numeric" : undefined}
+                        autoComplete="off"
+                        onChange={(e) => setAddr(which, key, e.target.value)}
+                    />
+                ) : (
+                    <span style={s.value}>{a[key] || "—"}</span>
+                )}
+            </label>
+        );
+        return (
+            <div style={{ minWidth: 0 }}>
+                <div
+                    style={{
+                        ...s.addrTitle,
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                    }}
+                >
+                    <span>{title}</span>
+                    {extra}
+                </div>
+                {f("country", "Country", "India")}
+                {f("line1", "Address line 1", "House no., building, street")}
+                {f("line2", "Address line 2", "Area, landmark (optional)")}
+                <div style={s.addrRow}>
+                    {f("city", "City")}
+                    {f("state", "State")}
+                    {f("pincode", "Pincode", "6-digit PIN")}
+                </div>
+            </div>
+        );
+    };
 
     return createPortal(
         <div style={s.overlay} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -248,37 +483,36 @@ export default function PersonalDetailsPanel({
                                     >
                                         <i className="ti ti-home" aria-hidden="true" /> Address
                                     </span>
-                                    {editing && (
-                                        <label
-                                            style={{ ...s.check, marginBottom: 0, fontWeight: 400 }}
-                                        >
-                                            <input
-                                                type="checkbox"
-                                                onChange={(e) =>
-                                                    e.target.checked &&
-                                                    set(
-                                                        "temporaryAddress",
-                                                        details.permanentAddress
-                                                    )
-                                                }
-                                            />
-                                            Temporary address is same as permanent
-                                        </label>
-                                    )}
                                 </div>
                                 <div style={s.grid2}>
-                                    <Field
-                                        label="Permanent address"
-                                        k="permanentAddress"
-                                        area
-                                        placeholder="House no., street, city, state, PIN"
-                                    />
-                                    <Field
-                                        label="Temporary address"
-                                        k="temporaryAddress"
-                                        area
-                                        placeholder="Where the employee stays now"
-                                    />
+                                    {renderAddress("Current address", "temporaryAddress")}
+                                    {renderAddress(
+                                        "Permanent address",
+                                        "permanentAddress",
+                                        editing && (
+                                            <label
+                                                style={{
+                                                    ...s.check,
+                                                    marginBottom: 0,
+                                                    fontWeight: 400,
+                                                }}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    onChange={(e) =>
+                                                        e.target.checked &&
+                                                        setDetails((d) => ({
+                                                            ...d,
+                                                            permanentAddress: {
+                                                                ...d.temporaryAddress,
+                                                            },
+                                                        }))
+                                                    }
+                                                />
+                                                Same as Current Address
+                                            </label>
+                                        )
+                                    )}
                                 </div>
                             </div>
 
@@ -289,11 +523,7 @@ export default function PersonalDetailsPanel({
                                 </div>
                                 <div style={s.grid}>
                                     <Field label="Name" k="emergencyContactName" />
-                                    <Field
-                                        label="Relation"
-                                        k="emergencyContactRelation"
-                                        placeholder="Father, spouse…"
-                                    />
+                                    {renderRelation()}
                                     <Field
                                         label="Contact number"
                                         k="emergencyContactNumber"
@@ -307,98 +537,87 @@ export default function PersonalDetailsPanel({
                                     <i className="ti ti-files" aria-hidden="true" /> Documents
                                 </div>
                                 <div style={s.docGrid}>
-                                    {DOC_SLOTS.map((slot) => {
-                                        const doc = docs.find((d) => d.type === slot.type);
-                                        const busy = busyDoc === slot.type;
-                                        return (
-                                            <div key={slot.type} style={s.docCard}>
-                                                <div style={{ fontWeight: fontWeight.semibold }}>
-                                                    {slot.label}
-                                                </div>
-                                                <div
-                                                    style={{
-                                                        ...s.muted,
-                                                        marginTop: 2,
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        whiteSpace: "nowrap",
-                                                    }}
-                                                >
-                                                    {doc
-                                                        ? `${doc.fileName || "Uploaded"} · ${fmtDate(doc.uploadedAt)}`
-                                                        : "Not uploaded"}
-                                                </div>
-                                                <div style={s.docActions}>
-                                                    {doc && (
-                                                        <button
-                                                            type="button"
-                                                            style={s.btn}
-                                                            onClick={() => openDoc(slot.type)}
-                                                        >
-                                                            <i
-                                                                className="ti ti-eye"
-                                                                aria-hidden="true"
-                                                            />{" "}
-                                                            View
-                                                        </button>
-                                                    )}
-                                                    {editing && (
-                                                        <>
-                                                            <label
-                                                                style={{
-                                                                    ...s.btn,
-                                                                    opacity: busy ? 0.6 : 1,
-                                                                }}
-                                                            >
-                                                                <i
-                                                                    className="ti ti-upload"
-                                                                    aria-hidden="true"
-                                                                />
-                                                                {busy
-                                                                    ? "Uploading…"
-                                                                    : doc
-                                                                      ? "Replace"
-                                                                      : "Upload"}
-                                                                <input
-                                                                    type="file"
-                                                                    accept=".pdf,.jpg,.jpeg,.png,.webp"
-                                                                    style={{ display: "none" }}
-                                                                    disabled={busy}
-                                                                    onChange={(e) => {
-                                                                        upload(
-                                                                            slot.type,
-                                                                            e.target.files?.[0]
-                                                                        );
-                                                                        e.target.value = "";
-                                                                    }}
-                                                                />
-                                                            </label>
-                                                            {doc && (
-                                                                <button
-                                                                    type="button"
-                                                                    style={{
-                                                                        ...s.btn,
-                                                                        color: "#b42318",
-                                                                        background: "#fdecea",
-                                                                    }}
-                                                                    disabled={busy}
-                                                                    onClick={() =>
-                                                                        remove(
-                                                                            slot.type,
-                                                                            slot.label
-                                                                        )
-                                                                    }
-                                                                    aria-label={`Delete ${slot.label}`}
-                                                                >
-                                                                    <i className="ti ti-trash" />
-                                                                </button>
-                                                            )}
-                                                        </>
-                                                    )}
-                                                </div>
+                                    <div style={s.docCard}>
+                                        <div style={{ fontWeight: fontWeight.semibold }}>
+                                            Aadhaar card
+                                        </div>
+                                        <div style={s.muted}>Upload both sides (2 files)</div>
+                                        {AADHAAR_FILES.map((f) =>
+                                            renderFile(
+                                                f.type,
+                                                `Aadhaar card ${f.sub?.toLowerCase()}`,
+                                                f.sub
+                                            )
+                                        )}
+                                    </div>
+
+                                    <div style={s.docCard}>
+                                        <div style={{ fontWeight: fontWeight.semibold }}>
+                                            PAN card
+                                        </div>
+                                        <div style={s.muted}>Upload the PAN card (1 file)</div>
+                                        {PAN_FILES.map((f) =>
+                                            renderFile(f.type, "PAN card", f.sub)
+                                        )}
+                                    </div>
+
+                                    <div style={s.docCard}>
+                                        <div style={{ fontWeight: fontWeight.semibold }}>
+                                            Address proof
+                                        </div>
+                                        {editing ? (
+                                            <select
+                                                style={{ ...s.input, marginTop: 8 }}
+                                                value={addrOpt}
+                                                onChange={(e) => setAddrOpt(e.target.value)}
+                                                aria-label="Address proof document type"
+                                            >
+                                                <option value="">Select document…</option>
+                                                {ADDRESS_OPTIONS.map((o) => (
+                                                    <option key={o.value} value={o.value}>
+                                                        {o.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        ) : (
+                                            <div style={s.muted}>
+                                                {addrChoice ? addrChoice.label : "Not uploaded"}
                                             </div>
-                                        );
-                                    })}
+                                        )}
+                                        {addrChoice && (
+                                            <div style={s.muted}>
+                                                {addrChoice.files.length === 2
+                                                    ? "Upload both sides (2 files)"
+                                                    : "Upload 1 file"}
+                                            </div>
+                                        )}
+                                        {addrChoice &&
+                                            addrChoice.files.map((f) =>
+                                                renderFile(
+                                                    f.type,
+                                                    `${addrChoice.label}${f.sub ? " " + f.sub.toLowerCase() : ""}`,
+                                                    f.sub
+                                                )
+                                            )}
+                                        {editing && hasOtherAddrDocs && (
+                                            <div style={{ ...s.muted, color: "#b45309" }}>
+                                                Uploading here replaces the earlier address proof.
+                                            </div>
+                                        )}
+                                        {!addrChoice &&
+                                            legacyAddr &&
+                                            renderFile(
+                                                "ADDRESS_PROOF",
+                                                "Address proof",
+                                                "Earlier upload",
+                                                true
+                                            )}
+                                        {!addrChoice && editing && !legacyAddr && (
+                                            <div style={s.muted}>
+                                                Select the document type to attach it.
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
                         </>
@@ -465,19 +684,19 @@ const s: Record<string, CSSProperties> = {
         display: "flex",
         alignItems: "flex-start",
         justifyContent: "flex-start",
-        // pehle: "48px 16px 16px max(16px, calc((100vw - 900px) / 2))"
+        // modal ko upar se neeche move kiya (top gap 48 -> 96px); height/width same
         padding: "96px 16px 0 max(16px, calc((100vw - 900px) / 2))",
         boxSizing: "border-box",
         overflow: "hidden",
         textAlign: "left",
     },
     card: {
-        // width sirf right side se badhegi: 900 -> 1100px
+        // width sirf right side se badhegi: 900 -> 1100px (screen ke andar rehne tak)
         width: "min(1100px, calc(100vw - max(16px, (100vw - 900px) / 2) - 16px))",
         flexShrink: 0,
         boxSizing: "border-box",
         height: "100%",
-        maxHeight: 780, // pehle 820
+        maxHeight: 780,
         minHeight: 0,
         display: "flex",
         flexDirection: "column",
@@ -512,6 +731,17 @@ const s: Record<string, CSSProperties> = {
         gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
         gap: 24,
     },
+    addrTitle: {
+        fontSize: fontSize.sm,
+        fontWeight: fontWeight.semibold,
+        color: "#17181C",
+        marginBottom: 10,
+    },
+    addrRow: {
+        display: "grid",
+        gridTemplateColumns: "1fr 1fr 110px",
+        gap: 12,
+    },
     docGrid: {
         display: "grid",
         gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
@@ -526,6 +756,8 @@ const s: Record<string, CSSProperties> = {
         background: "#FAFBFE",
         minWidth: 0,
     },
+    fileRow: { marginTop: 12, paddingTop: 10, borderTop: "1px dashed #E3E7F3" },
+    fileSub: { fontSize: fontSize.sm, fontWeight: fontWeight.semibold, color: "#4B5563" },
     docActions: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 14 },
     sectionTitle: {
         display: "flex",
