@@ -464,17 +464,21 @@ const s: Record<string, CSSProperties> = {
         background: "rgba(16,24,40,.45)",
         display: "flex",
         alignItems: "flex-start",
-        justifyContent: "center",
-        padding: "54px 16px 24px",
+        justifyContent: "flex-start",
+        // pehle: "48px 16px 16px max(16px, calc((100vw - 900px) / 2))"
+        padding: "96px 16px 0 max(16px, calc((100vw - 900px) / 2))",
         boxSizing: "border-box",
-        overflowY: "auto",
+        overflow: "hidden",
         textAlign: "left",
     },
     card: {
-        maxWidth: 900,
-        width: "92vw",
-        height: "calc(100vh - 78px)",
-        maxHeight: 820,
+        // width sirf right side se badhegi: 900 -> 1100px
+        width: "min(1100px, calc(100vw - max(16px, (100vw - 900px) / 2) - 16px))",
+        flexShrink: 0,
+        boxSizing: "border-box",
+        height: "100%",
+        maxHeight: 780, // pehle 820
+        minHeight: 0,
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
