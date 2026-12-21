@@ -1,6 +1,7 @@
 const supabase = require("../../config/supabaseClient");
 
 const TABLE = "service_master";
+const DUTY_TABLE = "duty_master";
 const CLIENT_LINK_TABLE = "client_products";
 const SUBCLIENT_LINK_TABLE = "subclient_products";
 
@@ -56,7 +57,7 @@ const cleanDuties = (list) => {
 // Duties offered in the Full Day dropdown: the agent-based (Blue Collar)
 // Services list plus duties already saved on this org's services.
 const getDutyOptions = async (organizationId) => {
-  const [blue, own] = await Promise.all([
+  const [blue, own, master] = await Promise.all([
     supabase
       .from("blue_role_services")
       .select("service_name")
@@ -66,16 +67,130 @@ const getDutyOptions = async (organizationId) => {
       .select("duties")
       .eq("organization_id", organizationId)
       .eq("is_full_day", true),
+    supabase
+      .from(DUTY_TABLE)
+      .select("duty_name")
+      .eq("organization_id", organizationId),
   ]);
   if (own.error) throw own.error;
+  // duty list not created yet -> everything else keeps working
+  if (master.error)
+    console.error("[duties] duty_master:", master.error.message);
   // an org / database without the agent-based tables still gets its own duties
   if (blue.error)
     console.error("[duties] blue_role_services:", blue.error.message);
 
   return cleanDuties([
     ...(blue.data || []).map((r) => r.service_name),
+    ...(master.data || []).map((r) => r.duty_name),
     ...(own.data || []).flatMap((r) => r.duties || []),
   ]).sort((a, b) => a.localeCompare(b));
+};
+
+// Designations with all the duties saved against them (duty list + the
+// agent-based / Blue Collar designation -> services list). The Full Day
+// service form uses this so picking a designation fills in all of its duties
+// at once instead of typing them every time.
+const getDesignationDuties = async (organizationId) => {
+  const [blue, master] = await Promise.all([
+    supabase
+      .from("blue_role_services")
+      .select("role_name, service_name")
+      .eq("organization_id", organizationId),
+    supabase
+      .from(DUTY_TABLE)
+      .select("role_name, duty_name")
+      .eq("organization_id", organizationId),
+  ]);
+  if (blue.error) throw blue.error;
+  if (master.error)
+    console.error("[duties] duty_master:", master.error.message);
+
+  const byRole = new Map();
+  const add = (roleName, duty) => {
+    const designation = typeof roleName === "string" ? roleName.trim() : "";
+    if (!designation) return;
+    const key = designation.toLowerCase();
+    if (!byRole.has(key)) byRole.set(key, { designation, duties: [] });
+    byRole.get(key).duties.push(duty);
+  };
+  (blue.data || []).forEach((r) => add(r.role_name, r.service_name));
+  (master.data || []).forEach((r) => add(r.role_name, r.duty_name));
+
+  return [...byRole.values()]
+    .map((r) => ({
+      designation: r.designation,
+      duties: cleanDuties(r.duties).sort((a, b) => a.localeCompare(b)),
+    }))
+    .filter((r) => r.duties.length > 0)
+    .sort((a, b) => a.designation.localeCompare(b.designation));
+};
+
+// Standalone duties list (see backend/sql/duty_master.sql). Duties are
+// created here once and linked to services later from the service form.
+const listDutyMaster = async (organizationId) => {
+  const { data, error } = await supabase
+    .from(DUTY_TABLE)
+    .select("id, role_name, duty_name")
+    .eq("organization_id", organizationId)
+    .order("role_name", { ascending: true, nullsFirst: true })
+    .order("duty_name", { ascending: true });
+  if (error) throw error;
+  return (data || []).map((r) => ({
+    id: r.id,
+    designation: r.role_name || "",
+    duty: r.duty_name,
+  }));
+};
+
+// Adds one or many duties (comma / new-line separated is split by the
+// caller) under an optional role. Existing ones are skipped, not errored.
+const createDuties = async (organizationId, { designation, duties }) => {
+  const names = cleanDuties(duties);
+  if (names.length === 0) {
+    const e = new Error("Enter at least one duty name.");
+    e.statusCode = 400;
+    e.expose = true;
+    throw e;
+  }
+  // no designation selected -> duty is saved without a designation
+  const roleName =
+    typeof designation === "string" && designation.trim()
+      ? designation.trim().replace(/\s+/g, " ").slice(0, 100)
+      : null;
+
+  const existing = await listDutyMaster(organizationId);
+  const taken = new Set(
+    existing
+      .filter(
+        (r) =>
+          (r.designation || "").toLowerCase() ===
+          (roleName || "").toLowerCase(),
+      )
+      .map((r) => r.duty.toLowerCase()),
+  );
+  const fresh = names.filter((n) => !taken.has(n.toLowerCase()));
+  if (fresh.length === 0) return { added: 0, skipped: names.length };
+
+  const { error } = await supabase.from(DUTY_TABLE).insert(
+    fresh.map((n) => ({
+      organization_id: organizationId,
+      role_name: roleName,
+      duty_name: n,
+    })),
+  );
+  if (error) throw error;
+  return { added: fresh.length, skipped: names.length - fresh.length };
+};
+
+// Removes a duty from the list only - services that already have it keep it.
+const deleteDuty = async (id, organizationId) => {
+  const { error } = await supabase
+    .from(DUTY_TABLE)
+    .delete()
+    .eq("id", id)
+    .eq("organization_id", organizationId);
+  if (error) throw error;
 };
 
 // FIX: explicitly set hidden: false on every new product, so future rows
@@ -379,6 +494,10 @@ const syncSubclientProducts = async (
 module.exports = {
   getAllProducts,
   getDutyOptions,
+  getDesignationDuties,
+  listDutyMaster,
+  createDuties,
+  deleteDuty,
   getProductById,
   createProduct,
   bulkCreateProducts,

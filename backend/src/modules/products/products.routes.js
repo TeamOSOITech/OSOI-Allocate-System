@@ -52,6 +52,28 @@ router.get(
   requireAnyPermission("tasks.amend", "tasks.amend_time", "products.manage"),
   productController.getDutyOptions,
 );
+// Designation -> duties, for the "Add duties of a designation" picker. Above "/:id" too.
+router.get(
+  "/duties/designations",
+  requireAnyPermission("tasks.amend", "tasks.amend_time", "products.manage"),
+  productController.getDesignationDuties,
+);
+// Standalone duties list: add / list / remove. All above "/:id".
+router.get(
+  "/duties/master",
+  requireAnyPermission("tasks.amend", "tasks.amend_time", "products.manage"),
+  productController.listDutyMaster,
+);
+router.post(
+  "/duties/master",
+  requireAnyPermission("products.manage"),
+  productController.createDuties,
+);
+router.delete(
+  "/duties/master/:id",
+  requireAnyPermission("products.manage"),
+  productController.deleteDuty,
+);
 router.get("/:id", productController.getProductById);
 
 // PERMISSIONS: create/bulk-upload/delete now use the "products.manage"

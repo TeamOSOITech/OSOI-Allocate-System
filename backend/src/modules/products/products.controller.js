@@ -244,6 +244,49 @@ const getDutyOptions = async (req, res) => {
   }
 };
 
+const getDesignationDuties = async (req, res) => {
+  try {
+    const data = await productService.getDesignationDuties(
+      req.user.organizationId,
+    );
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const listDutyMaster = async (req, res) => {
+  try {
+    const data = await productService.listDutyMaster(req.user.organizationId);
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const createDuties = async (req, res) => {
+  try {
+    const raw = req.body?.duties ?? req.body?.duty ?? "";
+    const duties = Array.isArray(raw) ? raw : String(raw).split(/[,;\n]+/);
+    const result = await productService.createDuties(req.user.organizationId, {
+      designation: req.body?.designation,
+      duties,
+    });
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, error.statusCode || 500);
+  }
+};
+
+const deleteDuty = async (req, res) => {
+  try {
+    await productService.deleteDuty(req.params.id, req.user.organizationId);
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
 // Extracts { value, unit } from strings like "2 hours", "1.5 hrs", "30 mins".
 // Bare numbers default to "minutes".
 const parseTimeTaken = (raw) => {
@@ -745,6 +788,10 @@ module.exports = {
   downloadBulkProductTemplate,
   getAllProducts,
   getDutyOptions,
+  getDesignationDuties,
+  listDutyMaster,
+  createDuties,
+  deleteDuty,
   getProductById,
   createProduct,
   bulkUploadProducts,
