@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import MyPendingApprovals from "../../components/mypendingapprovals";
 import DutyPicker from "../../components/dutypicker";
+import ManageDuties from "../../components/manageduties";
 import { useOrgSettings } from "../../context/orgsettings";
 
 const MOBILE_BREAKPOINT = 768;
@@ -342,6 +343,7 @@ const Products = () => {
     const [viewDetails, setViewDetails] = useState<Product | null>(null);
 
     const [showAddModal, setShowAddModal] = useState(false);
+    const [showDuties, setShowDuties] = useState(false);
     const [addForm, setAddForm] = useState<ProductForm>({ ...emptyForm });
     const [addSubmitting, setAddSubmitting] = useState(false);
     const [addError, setAddError] = useState("");
@@ -1319,6 +1321,21 @@ const Products = () => {
                                     <button
                                         style={styles.addBtn}
                                         type="button"
+                                        onClick={() => setShowDuties(true)}
+                                        title="Add duties and link them to services later"
+                                    >
+                                        <i
+                                            className="ti ti-list-check"
+                                            style={{ fontSize: fontSize.md }}
+                                        />
+                                        Manage Duties
+                                    </button>
+                                )}
+
+                                {canManage && (
+                                    <button
+                                        style={styles.addBtn}
+                                        type="button"
                                         onClick={openAddModal}
                                         title="Add a new service"
                                     >
@@ -2013,6 +2030,10 @@ const Products = () => {
             )}
 
             {/* Add modal */}
+            {showDuties && (
+                <ManageDuties onClose={() => setShowDuties(false)} inputStyle={styles.formInput} />
+            )}
+
             {showAddModal && (
                 <div style={styles.overlay}>
                     <div style={styles.addModal} onClick={(e) => e.stopPropagation()}>

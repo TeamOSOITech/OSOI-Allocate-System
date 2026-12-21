@@ -1,5 +1,7 @@
 // Multi-select "Duties" dropdown for Full Day services. Options come from
 // GET /api/products/duties; a duty that isn't there yet can be typed and added.
+// A designation can be picked to add all of its duties at once
+// (GET /api/products/duties/designations); each duty can still be removed one by one.
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { authFetch } from "../utils/authFetch";
@@ -7,6 +9,8 @@ import { fontSize, fontWeight, radius } from "../styles/theme";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+type DesignationDuties = { designation: string; duties: string[] };
 
 type Props = {
     value: string[];
@@ -16,6 +20,8 @@ type Props = {
 
 export default function DutyPicker({ value, onChange, inputStyle }: Props) {
     const [saved, setSaved] = useState<string[]>([]);
+    const [roles, setRoles] = useState<DesignationDuties[]>([]);
+    const [roleNote, setRoleNote] = useState("");
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [open, setOpen] = useState(false);
@@ -40,6 +46,22 @@ export default function DutyPicker({ value, onChange, inputStyle }: Props) {
     }, []);
 
     useEffect(() => {
+        (async () => {
+            try {
+                const res = await authFetch(`${API_BASE}/api/products/duties/designations`, {
+                    cache: "no-store",
+                });
+                const json = await res.json();
+                if (!res.ok || json.success === false) throw new Error();
+                setRoles(json.data || []);
+            } catch {
+                // designation shortcut is optional - the duty list below still works
+                setRoles([]);
+            }
+        })();
+    }, []);
+
+    useEffect(() => {
         if (!open) return;
         // composedPath: the clicked row may re-render before this runs
         const close = (e: MouseEvent) => {
@@ -59,6 +81,20 @@ export default function DutyPicker({ value, onChange, inputStyle }: Props) {
     const toggle = (duty: string) =>
         onChange(isOn(duty) ? value.filter((v) => !same(v, duty)) : [...value, duty]);
 
+    // Adds every duty of the chosen designation (skips ones already selected).
+    // Each duty stays a separate chip, so any of them can be removed again.
+    const addRole = (designation: string) => {
+        const r = roles.find((x) => same(x.designation, designation));
+        if (!r) return;
+        const fresh = r.duties.filter((d) => !isOn(d));
+        if (fresh.length) onChange([...value, ...fresh]);
+        setRoleNote(
+            fresh.length
+                ? `Added ${fresh.length} ${fresh.length === 1 ? "duty" : "duties"} of ${r.designation}.`
+                : `All duties of ${r.designation} are already added.`
+        );
+    };
+
     const addTyped = () => {
         if (!text) return;
         const duty = exact || text;
@@ -68,6 +104,38 @@ export default function DutyPicker({ value, onChange, inputStyle }: Props) {
 
     return (
         <div ref={ref}>
+            {roles.length > 0 && (
+                <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
+                    <select
+                        style={{ ...inputStyle, flex: 1, minWidth: 0 }}
+                        value=""
+                        aria-label="Add all duties of a designation"
+                        onChange={(e) => {
+                            if (e.target.value) addRole(e.target.value);
+                        }}
+                    >
+                        <option value="">Add all duties of a designation…</option>
+                        {roles.map((r) => (
+                            <option key={r.designation} value={r.designation}>
+                                {r.designation} ({r.duties.length})
+                            </option>
+                        ))}
+                    </select>
+                    {value.length > 0 && (
+                        <button
+                            type="button"
+                            style={s.clearBtn}
+                            onClick={() => {
+                                onChange([]);
+                                setRoleNote("");
+                            }}
+                        >
+                            Clear all
+                        </button>
+                    )}
+                </div>
+            )}
+            {roleNote && <p style={{ ...s.note, marginBottom: 6 }}>{roleNote}</p>}
             <div
                 role="button"
                 tabIndex={0}
@@ -215,6 +283,15 @@ const s: Record<string, CSSProperties> = {
         color: "#fff",
         fontWeight: fontWeight.semibold,
         cursor: "pointer",
+    },
+    clearBtn: {
+        border: "none",
+        background: "none",
+        color: "var(--brand-blue)",
+        fontSize: fontSize.sm,
+        fontWeight: fontWeight.semibold,
+        cursor: "pointer",
+        whiteSpace: "nowrap",
     },
     note: { fontSize: fontSize.sm, color: "#7c8aa3", margin: 0 },
 };
