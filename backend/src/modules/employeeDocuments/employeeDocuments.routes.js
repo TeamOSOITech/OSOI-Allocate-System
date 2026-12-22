@@ -11,8 +11,9 @@
 //   GET    /api/employee-personal/:userId/documents/:type/file   open the document
 //   DELETE /api/employee-personal/:userId/documents/:type
 //
-// WHO: Super Admin and HR (same organization), and the employee for their own
-// record. Everyone else gets 403.
+// WHO: Super Admin (same organization, view + edit), the employee's own
+// Reporting Manager (VIEW ONLY) and the employee for their own record.
+// Everyone else - including other managers and HR - gets 403.
 // HOW: text fields are AES-256-GCM encrypted; files are encrypted BEFORE they
 // reach the private "employee-documents" bucket. Needs DATA_ENCRYPTION_KEY and
 // sql/employee_personal_details.sql. Every read / write is logged.
@@ -30,7 +31,7 @@ const {
 } = require("../../utils/fieldCrypto");
 
 const BUCKET = "employee-documents";
-const MANAGER_ROLES = ["SUPER_ADMIN", "HR"];
+const MANAGER_ROLES = ["SUPER_ADMIN"];
 const DOC_TYPES = {
   AADHAAR: "Aadhaar card (front)",
   AADHAAR_BACK: "Aadhaar card (back)",
@@ -184,22 +185,43 @@ async function logAccess(req, action, docType) {
   }
 }
 
-// same organization + (self or Super Admin / HR)
+// same organization + (self, Super Admin, or the employee's Reporting Manager).
+// A Reporting Manager can only READ (GET); any change is refused.
 async function guard(req, res, next) {
   try {
     const target = String(req.params.userId || "");
     const isSelf = target === String(req.user.userId);
-    if (!isSelf && !MANAGER_ROLES.includes(req.user.role))
-      return fail(res, 403, "Access denied");
+    const isAdmin = MANAGER_ROLES.includes(req.user.role);
     // limit(1): some users have duplicate user_master rows, and a single-row
     // lookup would then fail even though the employee exists.
     const { data, error } = await supabase
       .from("user_master")
-      .select("organization_id")
+      .select('organization_id, "Reporting Manager"')
       .eq("Auth User Id", target)
       .eq("organization_id", req.user.organizationId)
       .limit(1);
     if (error) throw error;
+
+    // Not self / admin: only the employee's own Reporting Manager may look.
+    // Anyone else gets the same 403 whether or not the employee exists.
+    if (!isSelf && !isAdmin) {
+      const myEmail = String(req.user.email || "")
+        .trim()
+        .toLowerCase();
+      const theirManager = String(data?.[0]?.["Reporting Manager"] || "")
+        .trim()
+        .toLowerCase();
+      const isReportingManager =
+        !!myEmail && !!theirManager && myEmail === theirManager;
+      if (!isReportingManager) return fail(res, 403, "Access denied");
+      if (req.method !== "GET")
+        return fail(
+          res,
+          403,
+          "Reporting managers can only view these details.",
+        );
+    }
+
     if (!data || data.length === 0) return fail(res, 404, "Employee not found");
     req.targetId = target;
     next();

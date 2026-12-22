@@ -107,13 +107,16 @@ export default function PersonalDetailsPanel({
     name,
     mode,
     onClose,
+    canEdit = true,
 }: {
     userId: string;
     name: string;
     mode: "view" | "edit";
     onClose: () => void;
+    // false = read-only (a Reporting Manager viewing a team member)
+    canEdit?: boolean;
 }) {
-    const [editing, setEditing] = useState(mode === "edit");
+    const [editing, setEditing] = useState(canEdit && mode === "edit");
     const [details, setDetails] = useState<Details>(EMPTY);
     const [docs, setDocs] = useState<Doc[]>([]);
     const [loading, setLoading] = useState(true);
@@ -655,7 +658,7 @@ export default function PersonalDetailsPanel({
                                     {saving ? "Saving…" : "Save details"}
                                 </button>
                             </>
-                        ) : (
+                        ) : canEdit ? (
                             <button
                                 type="button"
                                 style={s.btn}
@@ -666,7 +669,7 @@ export default function PersonalDetailsPanel({
                             >
                                 <i className="ti ti-pencil" aria-hidden="true" /> Edit
                             </button>
-                        )}
+                        ) : null}
                     </div>
                 </div>
             </div>

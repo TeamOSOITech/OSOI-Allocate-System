@@ -841,7 +841,18 @@ export default function Profile({ onLogout }: ProfileProps) {
     // Personal details + documents: View / Edit (own profile; Admin & HR for others)
     const [personalMode, setPersonalMode] = useState<"view" | "edit" | null>(null);
     const meRole = String(JSON.parse(localStorage.getItem("user") || "null")?.role || "");
-    const canOpenPersonal = !isViewingOther || meRole === "SUPER_ADMIN" || meRole === "HR";
+    // own profile: yes. Someone else's: Global Admin, or their Reporting Manager
+    // (view only). The backend enforces the same rule.
+    const meEmailLc = String(JSON.parse(localStorage.getItem("user") || "null")?.email || "")
+        .trim()
+        .toLowerCase();
+    const isMyReport =
+        !!meEmailLc &&
+        String(employee?.reportingManager || "")
+            .trim()
+            .toLowerCase() === meEmailLc;
+    const canOpenPersonal = !isViewingOther || meRole === "SUPER_ADMIN" || isMyReport;
+    const canEditPersonal = !isViewingOther || meRole === "SUPER_ADMIN";
     const personalUserId = (isViewingOther ? viewingId : myId) || "";
     const [empList, setEmpList] = useState<SearchEmp[]>([]);
     const [empQuery, setEmpQuery] = useState("");
@@ -3553,6 +3564,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                                 userId={personalUserId}
                                 name={name}
                                 mode={personalMode}
+                                canEdit={canEditPersonal}
                                 onClose={() => setPersonalMode(null)}
                             />
                         )}

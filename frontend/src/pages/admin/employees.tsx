@@ -328,7 +328,7 @@ export default function Employees() {
     // backend — Ops Manager / Super Admin). Everyone else gets a
     // read-only view. Role values are the new 6-tier codes — see
     // backend src/config/permissions.js.
-    let currentUser: { role?: string; id?: string | number } | null = null;
+    let currentUser: { role?: string; id?: string | number; email?: string } | null = null;
     try {
         const userStr = localStorage.getItem("user");
         currentUser = userStr ? JSON.parse(userStr) : null;
@@ -453,9 +453,19 @@ export default function Employees() {
     const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
 
     const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
-    // personal details / documents panel (Global Admin + HR only)
+    // personal details / documents panel: Global Admin (view + edit) and the
+    // employee's own Reporting Manager (view only). Backend enforces the same.
     const [personalMode, setPersonalMode] = useState<"view" | "edit" | null>(null);
-    const canSeePersonal = role === "SUPER_ADMIN" || role === "HR";
+    const canEditPersonal = role === "SUPER_ADMIN";
+    const myEmailLc = String(currentUser?.email || "")
+        .trim()
+        .toLowerCase();
+    const canViewPersonalOf = (e: Employee | null | undefined) =>
+        role === "SUPER_ADMIN" ||
+        (!!myEmailLc &&
+            String(e?.reportingManager || "")
+                .trim()
+                .toLowerCase() === myEmailLc);
 
     // ---- Drawer edit mode ----
     // isEditingDrawer=false -> read-only view (opened via the expand icon).
@@ -2100,25 +2110,25 @@ export default function Employees() {
                                             </button>
                                         )}
 
-                                        {canSeePersonal && (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    style={styles.drawerEditBtn}
-                                                    onClick={() => setPersonalMode("edit")}
-                                                >
-                                                    <i className="ti ti-file-plus" /> Add details
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    style={styles.drawerEditBtn}
-                                                    onClick={() => setPersonalMode("view")}
-                                                    title="View personal details"
-                                                    aria-label="View personal details"
-                                                >
-                                                    <i className="ti ti-eye" />
-                                                </button>
-                                            </>
+                                        {canEditPersonal && (
+                                            <button
+                                                type="button"
+                                                style={styles.drawerEditBtn}
+                                                onClick={() => setPersonalMode("edit")}
+                                            >
+                                                <i className="ti ti-file-plus" /> Add details
+                                            </button>
+                                        )}
+                                        {canViewPersonalOf(selectedEmployee) && (
+                                            <button
+                                                type="button"
+                                                style={styles.drawerEditBtn}
+                                                onClick={() => setPersonalMode("view")}
+                                                title="View personal details"
+                                                aria-label="View personal details"
+                                            >
+                                                <i className="ti ti-eye" />
+                                            </button>
                                         )}
 
                                         {canResetPassword(selectedEmployee) && (
@@ -2627,6 +2637,7 @@ export default function Employees() {
                     userId={String(selectedEmployee.id)}
                     name={selectedEmployee.name}
                     mode={personalMode}
+                    canEdit={canEditPersonal}
                     onClose={() => setPersonalMode(null)}
                 />
             )}
