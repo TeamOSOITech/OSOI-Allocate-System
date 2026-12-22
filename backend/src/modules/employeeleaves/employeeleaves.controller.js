@@ -76,6 +76,211 @@ async function listLeaves(req, res) {
   }
 }
 
+// ---------------------------------------------------------------------
+// "Who is on leave" for the Home page: today + the next 7 days.
+//   GET /api/employee-leaves/whos-on-leave
+// Any logged-in internal user may call it, but each person only gets the
+// people they are allowed to see:
+//   - Super Admin and HR ........ everyone in the organization
+//   - everyone else ............. themselves, their own team, their
+//                                 Reporting Manager, and the people who
+//                                 report to them
+// The leave REASON is never sent (it can be private, e.g. medical).
+// ---------------------------------------------------------------------
+const ORG_WIDE_LEAVE_ROLES = ["SUPER_ADMIN", "HR"];
+const UPCOMING_DAYS = 7;
+
+const addDaysYmd = (ymd, n) => {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return dt.toISOString().slice(0, 10);
+};
+const lc = (v) =>
+  String(v || "")
+    .trim()
+    .toLowerCase();
+// "Worked In Teams" can hold one team or a comma separated list
+const teamSet = (v) =>
+  new Set(
+    String(v || "")
+      .split(",")
+      .map(lc)
+      .filter(Boolean),
+  );
+
+async function whosOnLeave(req, res) {
+  try {
+    const orgId = orgIdOf(req);
+    const me = String(userIdOf(req));
+    const today = todayYmd();
+    const last = addDaysYmd(today, UPCOMING_DAYS);
+    const windowDays = [];
+    for (let i = 0; i <= UPCOMING_DAYS; i++)
+      windowDays.push(addDaysYmd(today, i));
+
+    // Leave can be recorded two ways, and both count here:
+    //   1. a leave PERIOD (Today's Allocation > Employees)  -> employee_leaves
+    //   2. a day marked "Leave" on the Attendance page      -> attendance
+    // A day saved as Present / Absent on the Attendance page wins over a
+    // leave period for that day (same rule the Attendance page uses).
+    const [lv, att] = await Promise.all([
+      supabase
+        .from("employee_leaves")
+        .select("employee_id, from_date, to_date")
+        .eq("organization_id", orgId)
+        .lte("from_date", last)
+        .gte("to_date", today)
+        .order("from_date", { ascending: true })
+        .limit(2000),
+      supabase
+        .from("attendance")
+        .select("employee_id, attendance_date, status")
+        .eq("organization_id", orgId)
+        .gte("attendance_date", today)
+        .lte("attendance_date", last)
+        .limit(10000),
+    ]);
+    if (lv.error) throw lv.error;
+    if (att.error)
+      console.error("whosOnLeave: attendance read failed:", att.error.message);
+    const leaves = lv.data || [];
+    const marks = att.error ? [] : att.data || [];
+
+    const manual = new Map(); // "empId|date" -> status
+    marks.forEach((r) =>
+      manual.set(`${r.employee_id}|${r.attendance_date}`, r.status),
+    );
+
+    const perEmp = new Map(); // empId -> { days:Set, periods:[{from,to}] }
+    const ensure = (id) => {
+      if (!perEmp.has(id)) perEmp.set(id, { days: new Set(), periods: [] });
+      return perEmp.get(id);
+    };
+    for (const l of leaves) {
+      const id = String(l.employee_id);
+      const e = ensure(id);
+      e.periods.push({ from: l.from_date, to: l.to_date });
+      for (const d of windowDays) {
+        if (d < l.from_date || d > l.to_date) continue;
+        const st = manual.get(`${id}|${d}`);
+        if (!st || st === "LEAVE") e.days.add(d);
+      }
+    }
+    marks.forEach((r) => {
+      if (r.status === "LEAVE")
+        ensure(String(r.employee_id)).days.add(r.attendance_date);
+    });
+
+    // consecutive days -> one run (from..to)
+    const runs = [];
+    for (const [id, e] of perEmp) {
+      const days = [...e.days].sort();
+      let i = 0;
+      while (i < days.length) {
+        let j = i;
+        while (j + 1 < days.length && days[j + 1] === addDaysYmd(days[j], 1))
+          j++;
+        let toDate = days[j];
+        // a leave period that runs past the 7-day window: show its real end
+        if (toDate === last) {
+          for (const p of e.periods)
+            if (p.from <= toDate && p.to > toDate) toDate = p.to;
+        }
+        runs.push({ id, fromDate: days[i], toDate });
+        i = j + 1;
+      }
+    }
+    if (runs.length === 0)
+      return res.json({
+        success: true,
+        data: { today, until: last, onLeaveToday: [], upcoming: [] },
+      });
+
+    const COLS =
+      '"Auth User Id", "First Name", "Last Name", "Email", "Designation", "Worked In Teams", "Reporting Manager", "Date of Exit", photo_url';
+
+    // the viewer's own row (team + reporting manager)
+    const { data: meRows, error: meErr } = await supabase
+      .from("user_master")
+      .select(COLS)
+      .eq("organization_id", orgId)
+      .eq("Auth User Id", me)
+      .limit(1);
+    if (meErr) throw meErr;
+    const meRow = meRows?.[0] || {};
+    const myEmail = lc(req.user.email || meRow["Email"]);
+    const myTeams = teamSet(meRow["Worked In Teams"]);
+    const myManager = lc(meRow["Reporting Manager"]);
+    const orgWide = ORG_WIDE_LEAVE_ROLES.includes(req.user.role);
+
+    // details of everybody on leave (chunked: long IN lists make the request
+    // URL too big)
+    const ids = [...new Set(runs.map((r) => r.id))];
+    const people = new Map();
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data, error: pErr } = await supabase
+        .from("user_master")
+        .select(COLS)
+        .eq("organization_id", orgId)
+        .in("Auth User Id", ids.slice(i, i + 150));
+      if (pErr) throw pErr;
+      (data || []).forEach((r) => people.set(String(r["Auth User Id"]), r));
+    }
+
+    const canSee = (id, p) => {
+      if (orgWide || id === me) return true;
+      if (myEmail && lc(p["Reporting Manager"]) === myEmail) return true; // my report
+      if (myManager && lc(p["Email"]) === myManager) return true; // my manager
+      if (myTeams.size) {
+        for (const t of teamSet(p["Worked In Teams"]))
+          if (myTeams.has(t)) return true;
+      }
+      return false;
+    };
+
+    const out = [];
+    for (const r of runs) {
+      const p = people.get(r.id);
+      if (!p) continue;
+      // left the company before today -> not on leave, just gone
+      if (p["Date of Exit"] && p["Date of Exit"] < today) continue;
+      if (!canSee(r.id, p)) continue;
+      out.push({
+        employeeId: r.id,
+        name:
+          [p["First Name"], p["Last Name"]].filter(Boolean).join(" ").trim() ||
+          "Unknown",
+        designation: p["Designation"] || "",
+        team: p["Worked In Teams"] || "",
+        photoUrl: p.photo_url || null,
+        fromDate: r.fromDate,
+        toDate: r.toDate,
+        isMe: r.id === me,
+      });
+    }
+
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const onLeaveToday = out
+      .filter((r) => r.fromDate <= today && r.toDate >= today)
+      .sort(byName);
+    const upcoming = out
+      .filter((r) => r.fromDate > today)
+      .sort((a, b) => a.fromDate.localeCompare(b.fromDate) || byName(a, b));
+
+    res.set("Cache-Control", "no-store");
+    res.json({
+      success: true,
+      data: { today, until: last, onLeaveToday, upcoming },
+    });
+  } catch (err) {
+    console.error("whosOnLeave error:", err);
+    res.status(500).json({
+      success: false,
+      message: "Something went wrong on our end. Please try again.",
+    });
+  }
+}
+
 async function createLeaves(req, res) {
   try {
     const orgId = orgIdOf(req);
@@ -199,6 +404,7 @@ async function deleteLeave(req, res) {
 
 module.exports = {
   listLeaves,
+  whosOnLeave,
   createLeaves,
   deleteLeave,
   getLeaveEmployeeIdsForDate,

@@ -6,6 +6,7 @@ import { fontFamily, fontSize, fontWeight, radius } from "../styles/theme";
 import { useTheme } from "../context/themecontext";
 import ManageRoleLabelsButton from "../components/manageroleslabels";
 import AttendanceLinkButton from "../components/attendancelinkbutton";
+import WhosOnLeave from "../components/whosonleave";
 import { useCollarMode } from "../context/collarmode";
 import { AnnouncementsPanel, normalizeAnnouncements } from "../components/announcements";
 import type { Announcement } from "../components/announcements";
@@ -735,6 +736,15 @@ export default function Home({ user }: { user: HomeUser }) {
                     <div
                         style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}
                     >
+                        {/* Who is on leave today + next 7 days (opens a popup) */}
+                        <WhosOnLeave
+                            accent={BRAND.blue}
+                            buttonStyle={{
+                                ...styles.dateBadge,
+                                cursor: "pointer",
+                                fontFamily: fontFamily.base,
+                            }}
+                        />
                         <button
                             type="button"
                             style={{
