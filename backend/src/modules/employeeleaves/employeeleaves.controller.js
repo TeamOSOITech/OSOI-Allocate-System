@@ -380,6 +380,14 @@ async function createLeaves(req, res) {
 
 async function deleteLeave(req, res) {
   try {
+    // If this period came from an approved leave request, give the balance
+    // back. (An error here, e.g. tables not created yet, is ignored.)
+    await supabase
+      .from("leave_requests")
+      .update({ status: "CANCELLED", decided_by: userIdOf(req) })
+      .eq("organization_id", orgIdOf(req))
+      .eq("employee_leave_id", String(req.params.id));
+
     const { data, error } = await supabase
       .from("employee_leaves")
       .delete()

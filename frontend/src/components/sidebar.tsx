@@ -44,6 +44,12 @@ const menuItems: MenuItem[] = [
         path: "/report",
         roles: EVERYONE,
     },
+    {
+        label: "Leave",
+        icon: "ti ti-calendar-event",
+        path: "/leave",
+        roles: EVERYONE,
+    },
     // ---- Blue Collar (manpower-based) links: day-to-day first ----
     {
         label: "Team View",
@@ -220,6 +226,7 @@ const pathToLabel: Record<string, string> = {
     // My Attendance has no sidebar link of its own (it opens from a button on
     // Profile), so keep Profile highlighted while that page is open.
     "/my-attendance": "Profile",
+    "/leave": "Leave",
     "/services": "Services",
     "/daily-work": "Daily Cases",
     "/production-reports": "Production Reports",

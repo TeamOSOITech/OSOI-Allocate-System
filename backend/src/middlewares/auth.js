@@ -231,6 +231,7 @@ const HR_ALLOWED_PATHS = [
   "/api/announcements",
   "/api/holidays",
   "/api/employee-leaves/whos-on-leave",
+  "/api/leaves",
   "/api/notifications",
   "/api/attendance/me",
   "/api/client-portal/my-pages",

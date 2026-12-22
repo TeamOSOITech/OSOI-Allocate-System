@@ -289,6 +289,11 @@ app.use(
 // NEW: Leave Periods (from date -> to date) — an employee marked on
 // leave for a date range shows as Leave by default inside it, no daily
 // marking needed. Merged into attendance by attendance.service.js.
+// Leave balances, apply / approve, and the Super Admin's credit policy.
+app.use(
+  "/api/leaves",
+  loadRoute("leaves", "./src/modules/leaves/leaves.routes"),
+);
 app.use(
   "/api/employee-leaves",
   loadRoute(

@@ -50,6 +50,7 @@ const Profile = lazy(() => import("./pages/profile"));
 // log + calendar built from the biometric punches). Open to every
 // logged-in user; the API only ever returns the caller's own data.
 const MyAttendance = lazy(() => import("./pages/myattendance"));
+const Leave = lazy(() => import("./pages/leave"));
 const ProductionReports = lazy(() => import("./pages/admin/productionreports"));
 const History = lazy(() => import("./pages/admin/history"));
 const Billing = lazy(() => import("./pages/admin/billing"));
@@ -99,6 +100,7 @@ const NORMAL_USER_ALLOWED_PATHS = [
     "/report",
     // NEW: personal attendance page (own punches only).
     "/my-attendance",
+    "/leave",
     "/history",
     "/daily-work",
     "/profile",
@@ -126,6 +128,7 @@ const NORMAL_USER_HOME = "/report";
 const HR_ALLOWED_PATHS = [
     "/report",
     "/my-attendance",
+    "/leave",
     "/profile",
     "/employees",
     "/subscription",
@@ -441,6 +444,18 @@ function App() {
                                     <PrivateRoute>
                                         <AppLayout onLogout={handleLogout}>
                                             <MyAttendance />
+                                        </AppLayout>
+                                    </PrivateRoute>
+                                }
+                            />
+
+                            {/* Leave: balances, apply, approvals, policy. */}
+                            <Route
+                                path="/leave"
+                                element={
+                                    <PrivateRoute>
+                                        <AppLayout onLogout={handleLogout}>
+                                            <Leave />
                                         </AppLayout>
                                     </PrivateRoute>
                                 }
