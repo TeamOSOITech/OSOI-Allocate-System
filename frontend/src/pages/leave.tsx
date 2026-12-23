@@ -1748,12 +1748,10 @@ const surface: CSSProperties = {
 };
 const S: Record<string, CSSProperties> = {
     root: {
-        // screenshot wala purple theme, sirf Leave page par
-        ...({ "--brand-blue": "#5b2bb5", "--brand-blue-rgb": "91, 43, 181" } as CSSProperties),
         position: "relative",
         display: "flex",
         flexDirection: "column",
-        minHeight: "100vh",
+        minHeight: "100%",
         textAlign: "left",
         fontFamily: fontFamily.base,
         fontSize: fontSize.base,
