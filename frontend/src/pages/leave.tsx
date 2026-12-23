@@ -12,7 +12,32 @@ import { fontFamily, fontSize, radius } from "../styles/theme";
 const API = `${import.meta.env.VITE_API_URL}/api/leaves`;
 const CODES = ["EL", "CL", "SL"] as const;
 type Code = (typeof CODES)[number];
-const NAMES: Record<Code, string> = { EL: "Earned Leave", CL: "Casual Leave", SL: "Sick Leave" };
+// "SP" (Special Leave) ka balance nahi hota, isliye woh CODES mein nahi hai
+type LeaveType = Code | "SP";
+const NAMES: Record<LeaveType, string> = {
+    EL: "Earned Leave",
+    CL: "Casual Leave",
+    SL: "Sick Leave",
+    SP: "Special Leave",
+};
+const MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+// Date kis leave year mein aati hai (start = 4 ho to Feb 2027 -> 2026)
+const leaveYear = (ymd: string, start = 1) =>
+    Number(ymd.slice(0, 4)) - (Number(ymd.slice(5, 7)) < start ? 1 : 0);
+type SpecialDate = { date: string; title: string; working: boolean };
 // card accent + icon; rgb form so one value gives the border, tint and icon
 const LOOK: Record<Code, { rgb: string; icon: string }> = {
     EL: { rgb: "var(--brand-blue-rgb, 32, 66, 151)", icon: "ti-calendar-check" },
@@ -41,15 +66,17 @@ type Balance = {
 type LeaveRequest = {
     id: string;
     name?: string;
-    type: Code;
+    type: LeaveType;
     from: string;
     to: string;
     days: number;
     halfDay: boolean;
+    halfSession?: "FIRST" | "SECOND" | null;
     reason: string;
     status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
 };
 type Mine = {
+    yearStartMonth?: number;
     today: string;
     minDate: string;
     configured: boolean;
@@ -179,11 +206,7 @@ export default function Leave() {
                         </button>
                     ))}
                 </div>
-                {msg && (
-                    <div role="status" style={{ ...S.card, color: msg.ok ? "#047857" : "#DC2626" }}>
-                        {msg.text}
-                    </div>
-                )}
+                {msg && <Popup text={msg.text} ok={msg.ok} onClose={() => setMsg(null)} />}
 
                 {tab === "mine" &&
                     (mine ? (
@@ -206,7 +229,10 @@ export default function Leave() {
                                     {fmt(r.from)}
                                     {r.to !== r.from && ` – ${fmt(r.to)}`}
                                 </td>
-                                <td style={S.td}>{r.days}</td>
+                                <td style={S.td}>
+                                    {r.days}
+                                    {r.halfSession && ` (${HALF_LABEL[r.halfSession]})`}
+                                </td>
                                 <td style={S.td}>{r.reason}</td>
                                 <td style={S.td}>
                                     {r.status === "PENDING" ? (
@@ -247,7 +273,11 @@ export default function Leave() {
                 {tab === "policy" && (
                     <>
                         <WorkingDays />
-                        <Policy act={act} busy={busy} />
+                        <>
+                            <Policy act={act} busy={busy} />
+                            <LeaveYearSettings act={act} busy={busy} />
+                            <SpecialLeaveSettings act={act} busy={busy} />
+                        </>
                     </>
                 )}
             </div>
@@ -316,23 +346,463 @@ function Table({
     );
 }
 
-function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
-    const [type, setType] = useState<Code>("CL");
+const HALF_LABEL = { FIRST: "First half", SECOND: "Second half" };
+
+// Right side se khulne wala "Request Leave" panel. Form ka saara data isi ke
+// andar hai, isliye panel band karte hi form apne aap khaali ho jaata hai.
+function RequestLeavePanel({
+    mine,
+    act,
+    busy,
+    onClose,
+}: {
+    mine: Mine;
+    act: Act;
+    busy: boolean;
+    onClose: () => void;
+}) {
+    const [type, setType] = useState<LeaveType | "">("");
+    const [typeOpen, setTypeOpen] = useState(false);
+    const [special, setSpecial] = useState<SpecialDate[]>([]);
     const [from, setFrom] = useState("");
     const [to, setTo] = useState("");
     const [halfDay, setHalfDay] = useState(false);
+    const [halfSession, setHalfSession] = useState<"" | "FIRST" | "SECOND">("");
     const [reason, setReason] = useState("");
-    const isSuper = getCurrentUser()?.role === "SUPER_ADMIN";
+    // jis field ko user chhod chuka hai, sirf usi pe "required" dikhate hain
+    const [touched, setTouched] = useState({ type: false, note: false });
+    const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+    const [search, setSearch] = useState("");
+    const [notifyList, setNotifyList] = useState<{ id: string; name: string }[]>([]);
 
-    const submit = async () => {
-        const ok = await act("/apply", { type, from, to: halfDay ? from : to, halfDay, reason });
-        if (ok) {
+    useEffect(() => {
+        getData<SpecialDate[]>("/special").then(setSpecial, () => setSpecial([]));
+    }, []);
+    const isSpecial = type === "SP";
+    const usable = special.filter((d) => d.working);
+
+    const pickType = (next: LeaveType) => {
+        setType(next);
+        setTypeOpen(false);
+        setTouched((t) => ({ ...t, type: true }));
+        // Special Leave ki date list se aati hai, haath se nahi
+        if (next === "SP" || isSpecial) {
             setFrom("");
             setTo("");
-            setReason("");
             setHalfDay(false);
+            setHalfSession("");
         }
     };
+
+    useEffect(() => {
+        getData<{ id: string; name: string }[]>("/people").then(setPeople, () => setPeople([]));
+    }, []);
+
+    // Chuni hui dates mein kitne working days hain (server se poochte hain)
+    const [count, setCount] = useState<{ days?: number; error?: string }>({});
+    const end = halfDay ? from : to;
+    useEffect(() => {
+        setCount({});
+        if (!from || !end) return;
+        let stale = false; // date badal gayi to purana jawab ignore karo
+        getData<{ days: number }>(`/days?from=${from}&to=${end}`).then(
+            (d) => !stale && setCount({ days: d.days }),
+            (e) => !stale && setCount({ error: e.message })
+        );
+        return () => {
+            stale = true;
+        };
+    }, [from, end]);
+    const total = halfDay && count.days ? 0.5 : count.days;
+    // Balance se zyada leave apply nahi ho sakti. Agle saal ki dates ka balance
+    // alag hota hai, woh check server karta hai.
+    const left = Math.max(0, mine.balances.find((b) => b.code === type)?.available ?? 0);
+    const over =
+        !!type &&
+        !isSpecial &&
+        total !== undefined &&
+        total > left &&
+        leaveYear(from, mine.yearStartMonth) === leaveYear(mine.today, mine.yearStartMonth);
+    // Sick Leave ek baar mein sirf 1 din (server bhi yahi rokta hai)
+    const slLimit = type === "SL" && total !== undefined && total > 1;
+    const canRequest =
+        !busy &&
+        mine.configured &&
+        !!type &&
+        !!total &&
+        !over &&
+        !slLimit &&
+        !!reason.trim() &&
+        (!halfDay || !!halfSession);
+
+    const matches = search.trim()
+        ? people
+              .filter(
+                  (p) =>
+                      p.name.toLowerCase().includes(search.trim().toLowerCase()) &&
+                      !notifyList.some((n) => n.id === p.id)
+              )
+              .slice(0, 6)
+        : [];
+
+    const submit = async () => {
+        const ok = await act("/apply", {
+            type,
+            from,
+            to: end,
+            halfDay,
+            halfSession,
+            reason,
+            notify: notifyList.map((p) => p.id),
+        });
+        if (ok) onClose();
+    };
+
+    const error: CSSProperties = { color: "#DC2626", fontSize: 13, marginTop: 4 };
+    const label: CSSProperties = { display: "block", marginBottom: 6 };
+    const full: CSSProperties = { ...S.input, width: "100%", boxSizing: "border-box" };
+    const dateInput: CSSProperties = {
+        border: "none",
+        background: "transparent",
+        padding: 0,
+        fontFamily: "inherit",
+        fontWeight: 600,
+        maxWidth: "100%",
+    };
+    const bar: CSSProperties = {
+        display: "flex",
+        alignItems: "center",
+        padding: "14px 16px",
+        borderColor: "#E5E7EB",
+        borderStyle: "solid",
+        borderWidth: 0,
+    };
+
+    return (
+        <div
+            style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 9999, // message popup (10000) iske upar dikhega
+                display: "flex",
+                justifyContent: "flex-end",
+                background: "rgba(15, 23, 42, 0.4)",
+            }}
+        >
+            <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Request Leave"
+                style={{
+                    width: "100%",
+                    maxWidth: 440,
+                    height: "100%",
+                    display: "flex",
+                    flexDirection: "column",
+                    background: "#fff",
+                    boxShadow: "-12px 0 32px rgba(15, 23, 42, 0.18)",
+                }}
+            >
+                <div style={{ ...bar, justifyContent: "space-between", borderBottomWidth: 1 }}>
+                    <h2 style={{ ...S.heading, margin: 0 }}>Request Leave</h2>
+                    <button
+                        aria-label="Close"
+                        style={{
+                            border: "none",
+                            background: "none",
+                            fontSize: 22,
+                            cursor: "pointer",
+                        }}
+                        onClick={onClose}
+                    >
+                        ✕
+                    </button>
+                </div>
+
+                {/* beech wala hissa scroll hota hai, header aur footer jagah pe rehte hain */}
+                <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+                    <div
+                        style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr auto 1fr",
+                            alignItems: "center",
+                            gap: 8,
+                            padding: 14,
+                            border: "1px solid #E5E7EB",
+                            borderRadius: 8,
+                        }}
+                    >
+                        <label>
+                            <span style={{ ...S.muted, display: "block" }}>
+                                {halfDay ? "Date" : "From"}
+                            </span>
+                            <input
+                                type="date"
+                                style={dateInput}
+                                min={mine.minDate}
+                                value={from}
+                                disabled={isSpecial}
+                                onChange={(e) => {
+                                    setFrom(e.target.value);
+                                    if (!to || to < e.target.value) setTo(e.target.value);
+                                }}
+                            />
+                        </label>
+                        <span style={S.chip}>
+                            {total ?? 0}{" "}
+                            {total !== undefined && total <= 1 && total > 0 ? "day" : "days"}
+                        </span>
+                        <label
+                            style={{
+                                textAlign: "right",
+                                visibility: halfDay ? "hidden" : "visible",
+                            }}
+                        >
+                            <span style={{ ...S.muted, display: "block" }}>To</span>
+                            <input
+                                type="date"
+                                style={dateInput}
+                                min={from}
+                                value={to}
+                                disabled={isSpecial}
+                                onChange={(e) => setTo(e.target.value)}
+                            />
+                        </label>
+                    </div>
+                    {count.error && <div style={error}>{count.error}</div>}
+                    {total === 0 && (
+                        <div style={error}>These dates are only weekly offs / holidays.</div>
+                    )}
+
+                    <label
+                        style={{ ...S.muted, display: isSpecial ? "none" : "block", marginTop: 10 }}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={halfDay}
+                            onChange={(e) => {
+                                setHalfDay(e.target.checked);
+                                setHalfSession("");
+                            }}
+                        />{" "}
+                        Half day
+                    </label>
+                    {halfDay && (
+                        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                            {(["FIRST", "SECOND"] as const).map((h) => (
+                                <button
+                                    key={h}
+                                    type="button"
+                                    aria-pressed={halfSession === h}
+                                    style={halfSession === h ? S.tabOn : S.tab}
+                                    onClick={() => setHalfSession(h)}
+                                >
+                                    {HALF_LABEL[h]}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+
+                    <div style={{ marginTop: 20 }}>
+                        <span style={label}>Select type of leave you want to apply</span>
+                        <button
+                            type="button"
+                            id="leave-type"
+                            aria-expanded={typeOpen}
+                            style={{
+                                ...full,
+                                display: "flex",
+                                justifyContent: "space-between",
+                                cursor: "pointer",
+                                background: "#fff",
+                            }}
+                            onClick={() => setTypeOpen(!typeOpen)}
+                        >
+                            <span>{type ? NAMES[type] : "Select"}</span>
+                            <span>{typeOpen ? "▴" : "▾"}</span>
+                        </button>
+                        {typeOpen && (
+                            <div
+                                style={{
+                                    border: "1px solid #E5E7EB",
+                                    borderRadius: 8,
+                                    marginTop: 2,
+                                }}
+                            >
+                                {[
+                                    ...mine.balances.map((b) => ({
+                                        code: b.code as LeaveType,
+                                        days: b.available,
+                                    })),
+                                    { code: "SP" as LeaveType, days: usable.length ? 1 : 0 },
+                                ].map((o) => (
+                                    <button
+                                        key={o.code}
+                                        type="button"
+                                        style={{
+                                            display: "flex",
+                                            justifyContent: "space-between",
+                                            width: "100%",
+                                            padding: "12px 14px",
+                                            border: "none",
+                                            background: type === o.code ? "#F3F4F6" : "#fff",
+                                            cursor: "pointer",
+                                            fontFamily: "inherit",
+                                        }}
+                                        onClick={() => pickType(o.code)}
+                                    >
+                                        <span>{NAMES[o.code]}</span>
+                                        <span style={S.muted}>
+                                            {o.days} {o.days > 0 && o.days <= 1 ? "day" : "days"}{" "}
+                                            available
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {isSpecial &&
+                            (special.length ? (
+                                <select
+                                    aria-label="Special leave date"
+                                    style={{ ...full, marginTop: 8 }}
+                                    value={from}
+                                    onChange={(e) => {
+                                        setFrom(e.target.value);
+                                        setTo(e.target.value);
+                                    }}
+                                >
+                                    <option value="">Choose your special date</option>
+                                    {special.map((d) => (
+                                        <option
+                                            key={d.date + d.title}
+                                            value={d.date}
+                                            disabled={!d.working}
+                                        >
+                                            {d.title} - {fmt(d.date)}
+                                            {d.working ? "" : " (weekly off / holiday)"}
+                                        </option>
+                                    ))}
+                                </select>
+                            ) : (
+                                <div style={error}>
+                                    No Special Leave date is mapped to your profile.
+                                </div>
+                            ))}
+                        {touched.type && !type && <div style={error}>Leave type is required</div>}
+                        {slLimit && (
+                            <div style={error}>
+                                Limit exceeded: you can take only 1 Sick Leave at a time.
+                            </div>
+                        )}
+                        {over && type && (
+                            <div style={error}>
+                                Limit exceeded: only {left} {left > 1 ? "days" : "day"} of{" "}
+                                {NAMES[type]} left.
+                            </div>
+                        )}
+                    </div>
+
+                    <div style={{ marginTop: 20 }}>
+                        <label style={label} htmlFor="leave-note">
+                            Note
+                        </label>
+                        <textarea
+                            id="leave-note"
+                            style={{ ...full, resize: "vertical", fontFamily: "inherit" }}
+                            rows={3}
+                            placeholder="Type here"
+                            maxLength={300}
+                            value={reason}
+                            onChange={(e) => setReason(e.target.value)}
+                            onBlur={() => setTouched((t) => ({ ...t, note: true }))}
+                        />
+                        {touched.note && !reason.trim() && (
+                            <div style={error}>Note is required</div>
+                        )}
+                    </div>
+
+                    <div style={{ marginTop: 20 }}>
+                        <label style={label} htmlFor="leave-notify">
+                            Notify
+                        </label>
+                        {notifyList.length > 0 && (
+                            <div
+                                style={{
+                                    display: "flex",
+                                    flexWrap: "wrap",
+                                    gap: 6,
+                                    marginBottom: 8,
+                                }}
+                            >
+                                {notifyList.map((p) => (
+                                    <button
+                                        key={p.id}
+                                        type="button"
+                                        aria-label={`Remove ${p.name}`}
+                                        style={{ ...S.chip, border: "none", cursor: "pointer" }}
+                                        onClick={() =>
+                                            setNotifyList(notifyList.filter((n) => n.id !== p.id))
+                                        }
+                                    >
+                                        {p.name} ✕
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        <input
+                            id="leave-notify"
+                            style={full}
+                            autoComplete="off"
+                            placeholder="Search employee"
+                            disabled={notifyList.length >= 10}
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                        />
+                        {matches.map((p) => (
+                            <button
+                                key={p.id}
+                                type="button"
+                                style={{
+                                    ...full,
+                                    display: "block",
+                                    textAlign: "left",
+                                    cursor: "pointer",
+                                    background: "#fff",
+                                }}
+                                onClick={() => {
+                                    setNotifyList([...notifyList, p]);
+                                    setSearch("");
+                                }}
+                            >
+                                {p.name}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <div style={{ ...bar, justifyContent: "flex-end", gap: 12, borderTopWidth: 1 }}>
+                    <button style={S.btnGhost} onClick={onClose}>
+                        Cancel
+                    </button>
+                    <button
+                        style={{
+                            ...S.btn,
+                            ...(canRequest ? {} : { opacity: 0.45, cursor: "not-allowed" }),
+                        }}
+                        disabled={!canRequest}
+                        onClick={submit}
+                    >
+                        {busy ? "Please wait…" : "Request"}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
+    const [open, setOpen] = useState(false); // Request Leave panel khula hai ya nahi
+    const isSuper = getCurrentUser()?.role === "SUPER_ADMIN";
 
     return (
         <>
@@ -412,80 +882,20 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
                 })}
             </div>
 
-            <div style={S.card}>
-                <Heading icon="ti-edit">Apply Leave</Heading>
-                <div style={S.formRow}>
-                    <Field label="Leave type">
-                        <select
-                            style={S.input}
-                            value={type}
-                            onChange={(e) => setType(e.target.value as Code)}
-                        >
-                            {mine.balances.map((b) => (
-                                <option key={b.code} value={b.code}>
-                                    {NAMES[b.code]} ({b.available})
-                                </option>
-                            ))}
-                        </select>
-                    </Field>
-                    <Field label={halfDay ? "Date" : "From"}>
-                        <input
-                            type="date"
-                            style={S.input}
-                            min={mine.minDate}
-                            value={from}
-                            onChange={(e) => {
-                                setFrom(e.target.value);
-                                if (!to || to < e.target.value) setTo(e.target.value);
-                            }}
-                        />
-                    </Field>
-                    {!halfDay && (
-                        <Field label="To">
-                            <input
-                                type="date"
-                                style={S.input}
-                                min={from}
-                                value={to}
-                                onChange={(e) => setTo(e.target.value)}
-                            />
-                        </Field>
-                    )}
-                    <label style={{ ...S.muted, alignSelf: "end", padding: 9 }}>
-                        <input
-                            type="checkbox"
-                            checked={halfDay}
-                            onChange={(e) => setHalfDay(e.target.checked)}
-                        />{" "}
-                        Half day
-                    </label>
-                </div>
-                <textarea
-                    style={{
-                        ...S.input,
-                        width: "100%",
-                        marginBottom: 12,
-                        resize: "vertical",
-                        fontFamily: "inherit",
-                    }}
-                    rows={1}
-                    aria-label="Reason"
-                    placeholder="Reason"
-                    maxLength={300}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                />
-                <button
-                    style={S.btn}
-                    disabled={busy || !mine.configured || !from || !reason.trim()}
-                    onClick={submit}
-                >
-                    <Icon name="ti-check" /> {busy ? "Please wait…" : "Apply"}
+            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
+                <button style={S.btn} onClick={() => setOpen(true)}>
+                    <Icon name="ti-edit" /> Apply Leave
                 </button>
-                <span style={{ ...S.muted, marginLeft: 12 }}>
-                    <Icon name="ti-info-circle" /> Weekly offs and holidays are not counted.
-                </span>
             </div>
+
+            {open && (
+                <RequestLeavePanel
+                    mine={mine}
+                    act={act}
+                    busy={busy}
+                    onClose={() => setOpen(false)}
+                />
+            )}
 
             <Table
                 title="My Leave History"
@@ -499,7 +909,10 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
                             {fmt(r.from)}
                             {r.to !== r.from && ` – ${fmt(r.to)}`}
                         </td>
-                        <td style={S.td}>{r.days}</td>
+                        <td style={S.td}>
+                            {r.days}
+                            {r.halfSession && ` (${HALF_LABEL[r.halfSession]})`}
+                        </td>
                         <td style={S.td}>{r.reason}</td>
                         <td style={S.td}>
                             <span style={{ ...S.chip, ...STATUS[r.status] }}>
@@ -736,6 +1149,55 @@ function IconInput(props: {
     );
 }
 
+// Save / error message screen ke beech mein popup ban ke dikhta hai.
+// Success wala 2.5 second mein khud band ho jaata hai, error OK dabane tak rehta hai.
+function Popup({ text, ok, onClose }: { text: string; ok: boolean; onClose: () => void }) {
+    useEffect(() => {
+        if (!ok) return;
+        const timer = setTimeout(onClose, 2500);
+        return () => clearTimeout(timer);
+        // onClose har render pe naya banta hai, isliye timer sirf message badalne pe reset ho
+    }, [text, ok]);
+
+    return (
+        <div
+            style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 10000,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 16,
+                background: "rgba(15, 23, 42, 0.4)",
+            }}
+        >
+            <div
+                role="alertdialog"
+                aria-label={text}
+                style={{
+                    background: "#fff",
+                    borderRadius: 12,
+                    padding: "24px 32px",
+                    minWidth: 260,
+                    maxWidth: 420,
+                    textAlign: "center",
+                    boxShadow: "0 20px 40px rgba(15, 23, 42, 0.25)",
+                }}
+            >
+                <div
+                    style={{ color: ok ? "#047857" : "#DC2626", marginBottom: 16, fontWeight: 600 }}
+                >
+                    {text}
+                </div>
+                <button autoFocus style={{ ...S.btn, margin: "0 auto" }} onClick={onClose}>
+                    OK
+                </button>
+            </div>
+        </div>
+    );
+}
+
 // Same setting as Settings -> Work rules (weekly off), so Attendance and
 // Leave can never disagree about which days are working days.
 function WorkingDays() {
@@ -825,7 +1287,7 @@ function WorkingDays() {
                         <Icon name="ti-device-floppy" /> Save working days
                     </button>
                 </div>
-                {note && <div style={{ ...S.muted, marginTop: 8 }}>{note}</div>}
+                {note && <Popup text={note} ok={note === "Saved."} onClose={() => setNote("")} />}
             </div>
         </div>
     );
@@ -977,7 +1439,7 @@ function Policy({ act, busy }: { act: Act; busy: boolean }) {
                 </span>
                 <span>
                     Someone who joins after the 15th gets credit from the next month. Carry forward
-                    0 means unused leave ends on 31 December.
+                    0 means unused leave ends with the leave year.
                 </span>
             </div>
             {versions.length > 0 && (
@@ -985,6 +1447,182 @@ function Policy({ act, busy }: { act: Act; busy: boolean }) {
                     Saved changes: {versions.map((v) => fmt(v.effectiveFrom)).join(", ")}
                 </div>
             )}
+        </div>
+    );
+}
+
+// Leave year kab se shuru ho (Global Admin)
+function LeaveYearSettings({ act, busy }: { act: Act; busy: boolean }) {
+    const [month, setMonth] = useState<number | null>(null);
+    const [error, setError] = useState("");
+
+    useEffect(() => {
+        getData<{ startMonth: number }>("/year").then(
+            (d) => setMonth(d.startMonth),
+            (e) => setError(e.message)
+        );
+    }, []);
+
+    if (month === null) return <div style={S.card}>{error || "Loading…"}</div>;
+    const end = MONTHS[(month + 10) % 12];
+
+    return (
+        <div style={S.card}>
+            <Heading icon="ti-calendar-event">Leave year</Heading>
+            <div style={S.row}>
+                <Field label="New leave year starts on">
+                    <select
+                        style={S.input}
+                        value={month}
+                        onChange={(e) => setMonth(Number(e.target.value))}
+                    >
+                        {MONTHS.map((name, i) => (
+                            <option key={name} value={i + 1}>
+                                1 {name}
+                            </option>
+                        ))}
+                    </select>
+                </Field>
+                <button
+                    style={{ ...S.btn, alignSelf: "end" }}
+                    disabled={busy}
+                    onClick={() => act("/year", { startMonth: month }, "PUT")}
+                >
+                    Save leave year
+                </button>
+            </div>
+            <div style={{ ...S.muted, marginTop: 8 }}>
+                Year runs from 1 {MONTHS[month - 1]} to the end of {end}. Changing this recalculates
+                everyone's balance.
+            </div>
+        </div>
+    );
+}
+
+// Leave Policy tab ke neeche: Global Admin decide karta hai Special Leave
+function SpecialLeaveSettings({ act, busy }: { act: Act; busy: boolean }) {
+    type Data = {
+        occasions: Record<string, boolean>;
+        employees: { id: string; name: string }[];
+        dates: { id: number; name: string; date: string; title: string }[];
+    };
+    const [data, setData] = useState<Data | null>(null);
+    const [error, setError] = useState("");
+    const [employeeId, setEmployeeId] = useState("");
+    const [date, setDate] = useState("");
+    const [title, setTitle] = useState("");
+
+    const load = useCallback(async () => {
+        try {
+            setData(await getData<Data>("/special/settings"));
+        } catch (e) {
+            setError((e as Error).message);
+        }
+    }, []);
+    useEffect(() => {
+        load();
+    }, [load]);
+
+    if (!data) return <div style={S.card}>{error || "Loading…"}</div>;
+
+    const add = async () => {
+        if (await act("/special/dates", { employeeId, date, title })) {
+            setDate("");
+            setTitle("");
+            load();
+        }
+    };
+
+    return (
+        <div style={S.card}>
+            <Heading icon="ti-gift">Special Leave</Heading>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 20, marginBottom: 12 }}>
+                {[
+                    ["birthday", "Birthday"],
+                    ["work_anniversary", "Work anniversary"],
+                    ["marriage_anniversary", "Marriage anniversary"],
+                ].map(([key, text]) => (
+                    <label key={key}>
+                        <input
+                            type="checkbox"
+                            checked={!!data.occasions[key]}
+                            onChange={(e) =>
+                                setData({
+                                    ...data,
+                                    occasions: { ...data.occasions, [key]: e.target.checked },
+                                })
+                            }
+                        />{" "}
+                        {text}
+                    </label>
+                ))}
+            </div>
+            <button
+                style={S.btn}
+                disabled={busy}
+                onClick={() => act("/special/settings", data.occasions, "PUT")}
+            >
+                Save occasions
+            </button>
+
+            <div style={{ ...S.row, marginTop: 18 }}>
+                <Field label="Employee">
+                    <select
+                        style={S.input}
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                    >
+                        <option value="">Select</option>
+                        {data.employees.map((p) => (
+                            <option key={p.id} value={p.id}>
+                                {p.name}
+                            </option>
+                        ))}
+                    </select>
+                </Field>
+                <Field label="Date">
+                    <input
+                        type="date"
+                        style={S.input}
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                    />
+                </Field>
+                <Field label="Occasion">
+                    <input
+                        style={S.input}
+                        maxLength={80}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                    />
+                </Field>
+                <button
+                    style={{ ...S.btn, alignSelf: "end" }}
+                    disabled={busy || !employeeId || !date || !title.trim()}
+                    onClick={add}
+                >
+                    Add date
+                </button>
+            </div>
+            {data.dates.map((d) => (
+                <div
+                    key={d.id}
+                    style={{ display: "flex", justifyContent: "space-between", marginTop: 10 }}
+                >
+                    <span>
+                        {d.name}: {d.title}, {fmt(d.date)}
+                    </span>
+                    <button
+                        style={S.btnGhost}
+                        disabled={busy}
+                        onClick={async () => {
+                            if (await act(`/special/dates/${d.id}`, {}, "DELETE")) load();
+                        }}
+                    >
+                        Remove
+                    </button>
+                </div>
+            ))}
         </div>
     );
 }

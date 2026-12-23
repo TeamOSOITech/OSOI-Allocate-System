@@ -16,6 +16,16 @@ const monthIndex = (ymd) => {
   return y * 12 + (m - 1);
 };
 
+// Leave year kis calendar saal mein shuru hua. startMonth = 4 (April) ho to
+// Feb 2027 leave year 2026 mein aata hai (April 2026 - March 2027).
+const leaveYearOfIndex = (idx, startMonth = 1) =>
+  Math.floor((idx - (startMonth - 1)) / 12);
+const leaveYear = (ymd, startMonth = 1) =>
+  leaveYearOfIndex(monthIndex(ymd), startMonth);
+// us leave year ka aakhri din (jaise April wale ke liye 31 March)
+const leaveYearEnd = (year, startMonth = 1) =>
+  new Date(Date.UTC(year + 1, startMonth - 1, 0)).toISOString().slice(0, 10);
+
 // joined after the 15th -> first credit from the next month
 function joinMonthIndex(joining) {
   if (!joining || !/^\d{4}-\d{2}-\d{2}/.test(joining)) return null;
@@ -36,9 +46,11 @@ function computeBalances({
   requests = [], // [{ type, from, days, status }]
   adjustments = [], // [{ type, year, days }]
   asOf,
+  yearStartMonth = 1,
 }) {
+  const offset = yearStartMonth - 1;
   const asOfIdx = monthIndex(asOf);
-  const asOfYear = Number(asOf.slice(0, 4));
+  const asOfYear = leaveYearOfIndex(asOfIdx, yearStartMonth);
 
   let startIdx = versions.length ? monthIndex(versions[0].effectiveFrom) : null;
   const joinIdx = joinMonthIndex(joining);
@@ -48,7 +60,7 @@ function computeBalances({
 
   const firstYear = Math.min(
     asOfYear,
-    startIdx === null ? asOfYear : Math.floor(startIdx / 12),
+    startIdx === null ? asOfYear : leaveYearOfIndex(startIdx, yearStartMonth),
   );
 
   return TYPES.map(({ code, name }) => {
@@ -58,7 +70,7 @@ function computeBalances({
     for (let y = firstYear; y <= asOfYear; y++) {
       if (y > firstYear && bal > 0) {
         // year end: only the carry-forward limit survives
-        const last = versionAt(versions, (y - 1) * 12 + 11);
+        const last = versionAt(versions, y * 12 + offset - 1);
         bal = Math.min(bal, last?.types?.[code]?.carryMax ?? 0);
       }
       year = {
@@ -71,7 +83,7 @@ function computeBalances({
 
       let yearlyGiven = false;
       for (let m = 0; m < 12; m++) {
-        const idx = y * 12 + m;
+        const idx = y * 12 + offset + m;
         if (startIdx === null || idx < startIdx || idx > endIdx) continue;
         const rule = versionAt(versions, idx)?.types?.[code];
         if (!rule) continue;
@@ -82,10 +94,12 @@ function computeBalances({
           // "less for mid-year joiners" looks ONLY at the joining month, never
           // at the month the policy started: existing staff get the full quota.
           const joinedThisYear =
-            joinIdx !== null && Math.floor(joinIdx / 12) === y;
+            joinIdx !== null && leaveYearOfIndex(joinIdx, yearStartMonth) === y;
+          // leave year ke kitne mahine joining se pehle nikal chuke
+          const gone = joinedThisYear ? joinIdx - (y * 12 + offset) : 0;
           year.credited +=
             rule.prorate && joinedThisYear
-              ? Math.round(((rule.amount * (12 - (joinIdx % 12))) / 12) * 2) / 2
+              ? Math.round(((rule.amount * (12 - gone)) / 12) * 2) / 2
               : rule.amount;
         }
       }
@@ -93,7 +107,8 @@ function computeBalances({
       for (const a of adjustments)
         if (a.type === code && a.year === y) year.adjusted += a.days;
       for (const r of requests) {
-        if (r.type !== code || Number(r.from.slice(0, 4)) !== y) continue;
+        if (r.type !== code || leaveYear(r.from, yearStartMonth) !== y)
+          continue;
         if (r.status === "APPROVED") year.used += r.days;
         else if (r.status === "PENDING") year.pending += r.days;
       }
@@ -114,4 +129,11 @@ function computeBalances({
   });
 }
 
-module.exports = { TYPES, computeBalances, joinMonthIndex, monthIndex };
+module.exports = {
+  TYPES,
+  computeBalances,
+  joinMonthIndex,
+  monthIndex,
+  leaveYear,
+  leaveYearEnd,
+};

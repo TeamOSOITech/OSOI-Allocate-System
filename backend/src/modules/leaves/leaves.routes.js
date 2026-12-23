@@ -10,12 +10,21 @@ const { authenticate } = require("../../middlewares/auth");
 const { authorize } = require("../../middlewares/rbac");
 const { todayInTz } = require("../../utils/dates");
 const { fetchAll } = require("../../utils/fetchAll");
+const { isActiveOn } = require("../../utils/exitDate");
 const { sendPushToUsers } = require("../../utils/webpush");
 const { getOrgConfig } = require("../attendance/myattendance.service");
 const { releaseCasesForEmployee } = require("../servicecases/caseRollover");
-const { TYPES, computeBalances } = require("./leaveEngine");
+const {
+  TYPES,
+  computeBalances,
+  leaveYear,
+  leaveYearEnd,
+} = require("./leaveEngine");
+const { OCCASIONS, loadSettings, specialDates } = require("./specialLeave");
 
 const BACKDATE_DAYS = 30;
+const MAX_NOTIFY = 10; // ek request mein itne logon ko hi Notify kar sakte hain
+const MAX_SL_DAYS = 1; // Sick Leave: ek application mein zyada se zyada
 const CODES = TYPES.map((t) => t.code);
 const HR_ROLES = ["SUPER_ADMIN", "HR"];
 const USER_COLS =
@@ -107,6 +116,7 @@ const shapeRequest = (r) => ({
   to: r.to_date,
   days: Number(r.days),
   halfDay: r.half_day,
+  halfSession: r.half_session || null, // "FIRST" / "SECOND"
   reason: r.reason || "",
   status: r.status,
   createdAt: r.created_at,
@@ -148,8 +158,29 @@ async function getUser(orgId, userId) {
   return rows[0];
 }
 
-const balancesFor = (user, versions, requests, adjustments, asOf) =>
+// Global Admin ka chuna hua starting month. Setting na ho to January.
+async function loadYearStart(orgId) {
+  const { data, error } = await supabase
+    .from("leave_year_settings")
+    .select("start_month")
+    .eq("organization_id", orgId)
+    .limit(1);
+  // table abhi bani hi nahi (SQL nahi chalayi) to purana tareeka chalta rahe
+  if (error && ["42P01", "PGRST205"].includes(error.code)) return 1;
+  if (error) throw error;
+  return data?.[0]?.start_month || 1;
+}
+
+const balancesFor = (
+  user,
+  versions,
+  requests,
+  adjustments,
+  asOf,
+  yearStartMonth,
+) =>
   computeBalances({
+    yearStartMonth,
     versions,
     joining: user["Date of Joining"],
     exit: user["Date of Exit"],
@@ -249,20 +280,220 @@ const notify = (organizationId, userIds, title, body) =>
 
 // ---------------------------------------------------------------- routes
 // My balances + my requests
+// Form mein "kitne din" dikhane ke liye. Ginti wahi function karta hai
+// jo apply karte waqt chalta hai, isliye dono number hamesha same rahenge.
+router.get(
+  "/days",
+  handle(async (req, res) => {
+    const { from, to } = req.query;
+    if (!isYmd(from) || !isYmd(to) || to < from)
+      throw fail(400, "Valid From and To dates are required.");
+    const yearStart = await loadYearStart(req.user.organizationId);
+    if (leaveYear(from, yearStart) !== leaveYear(to, yearStart))
+      throw fail(400, "Apply separately for each leave year.");
+    const days = await workingDays(req.user.organizationId, from, to);
+    res.json({ success: true, data: { days } });
+  }),
+);
+
+// Same company ke active employees (client login aur khud ko chhod ke).
+// Sirf id aur naam bhejte hain, koi personal detail nahi.
+async function colleagues(orgId, userId) {
+  const rows = must(
+    await fetchAll(() =>
+      supabase
+        .from("user_master")
+        .select(USER_COLS)
+        .eq("organization_id", orgId)
+        .order("Auth User Id"),
+    ),
+  );
+  return rows
+    .filter(
+      (u) =>
+        u["Auth User Id"] &&
+        String(u["Auth User Id"]) !== String(userId) &&
+        roleOf(u) !== "CLIENT" &&
+        (!u["Date of Exit"] || isActiveOn(u["Date of Exit"])),
+    )
+    .map((u) => ({ id: u["Auth User Id"], name: nameOf(u) }));
+}
+
+// "Notify" search box ke liye
+router.get(
+  "/people",
+  handle(async (req, res) => {
+    const data = await colleagues(req.user.organizationId, req.user.userId);
+    res.json({ success: true, data });
+  }),
+);
+
+// ---------------- Leave year (sirf Global Admin badal sakta hai)
+router.get(
+  "/year",
+  handle(async (req, res) => {
+    const startMonth = await loadYearStart(req.user.organizationId);
+    res.json({ success: true, data: { startMonth } });
+  }),
+);
+
+router.put(
+  "/year",
+  authorize("SUPER_ADMIN"),
+  handle(async (req, res) => {
+    const startMonth = Number(req.body?.startMonth);
+    if (!Number.isInteger(startMonth) || startMonth < 1 || startMonth > 12)
+      throw fail(400, "Choose the month the leave year starts.");
+    must(
+      await supabase.from("leave_year_settings").upsert(
+        {
+          organization_id: req.user.organizationId,
+          start_month: startMonth,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "organization_id" },
+      ),
+    );
+    res.json({ success: true, message: "Leave year saved." });
+  }),
+);
+
+// ---------------- Special Leave
+// Meri Special Leave dates (working = false matlab us din weekly off / holiday hai)
+router.get(
+  "/special",
+  handle(async (req, res) => {
+    const { organizationId: orgId, userId } = req.user;
+    const today = todayInTz();
+    const dates = await specialDates({
+      orgId,
+      userId,
+      minDate: addDays(today, -BACKDATE_DAYS),
+      maxYear: Number(today.slice(0, 4)) + 1,
+    });
+    const taken = new Set(
+      (await loadLedger(orgId, userId)).requests
+        .filter((r) => ["PENDING", "APPROVED"].includes(r.status))
+        .map((r) => r.from),
+    );
+    const data = [];
+    for (const d of dates.filter((x) => !taken.has(x.date)))
+      data.push({
+        ...d,
+        working: (await workingDays(orgId, d.date, d.date)) > 0,
+      });
+    res.json({ success: true, data });
+  }),
+);
+
+// Neeche wale sab sirf Global Admin (SUPER_ADMIN) ke liye
+router.get(
+  "/special/settings",
+  authorize("SUPER_ADMIN"),
+  handle(async (req, res) => {
+    const orgId = req.user.organizationId;
+    const [occasions, employees, rows] = await Promise.all([
+      loadSettings(orgId),
+      colleagues(orgId, null),
+      supabase
+        .from("leave_special_dates")
+        .select("id, employee_id, leave_date, title")
+        .eq("organization_id", orgId)
+        .order("leave_date"),
+    ]);
+    const names = new Map(employees.map((e) => [String(e.id), e.name]));
+    const dates = must(rows).map((r) => ({
+      id: r.id,
+      name: names.get(String(r.employee_id)) || "Unknown",
+      date: r.leave_date,
+      title: r.title,
+    }));
+    res.json({ success: true, data: { occasions, employees, dates } });
+  }),
+);
+
+router.put(
+  "/special/settings",
+  authorize("SUPER_ADMIN"),
+  handle(async (req, res) => {
+    const row = {
+      organization_id: req.user.organizationId,
+      updated_at: new Date().toISOString(),
+    };
+    for (const key of Object.keys(OCCASIONS))
+      row[key] = req.body?.[key] === true;
+    must(
+      await supabase
+        .from("leave_special_settings")
+        .upsert(row, { onConflict: "organization_id" }),
+    );
+    res.json({ success: true, message: "Special Leave settings saved." });
+  }),
+);
+
+router.post(
+  "/special/dates",
+  authorize("SUPER_ADMIN"),
+  handle(async (req, res) => {
+    const { organizationId: orgId, userId } = req.user;
+    const employeeId = String(req.body?.employeeId || "");
+    const date = String(req.body?.date || "");
+    const title = String(req.body?.title || "")
+      .trim()
+      .slice(0, 80);
+    if (!isYmd(date) || !title)
+      throw fail(400, "Employee, date and occasion are required.");
+    await getUser(orgId, employeeId); // isi company ka employee hona chahiye
+    const { error } = await supabase.from("leave_special_dates").insert({
+      organization_id: orgId,
+      employee_id: employeeId,
+      leave_date: date,
+      title,
+      created_by: userId,
+    });
+    if (error?.code === "23505")
+      throw fail(
+        409,
+        "This employee already has a Special Leave on that date.",
+      );
+    if (error) throw error;
+    res.json({ success: true, message: "Special Leave date added." });
+  }),
+);
+
+router.delete(
+  "/special/dates/:id",
+  authorize("SUPER_ADMIN"),
+  handle(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw fail(400, "Invalid id.");
+    must(
+      await supabase
+        .from("leave_special_dates")
+        .delete()
+        .eq("id", id)
+        .eq("organization_id", req.user.organizationId),
+    );
+    res.json({ success: true, message: "Special Leave date removed." });
+  }),
+);
+
 router.get(
   "/me",
   handle(async (req, res) => {
     const { organizationId: orgId, userId } = req.user;
-    const [user, versions, ledger] = await Promise.all([
+    const [user, versions, ledger, yearStartMonth] = await Promise.all([
       getUser(orgId, userId),
       loadVersions(orgId),
       loadLedger(orgId, userId),
+      loadYearStart(orgId),
     ]);
     const today = todayInTz();
     res.json({
       success: true,
       data: {
         today,
+        yearStartMonth,
         minDate: addDays(today, -BACKDATE_DAYS),
         configured: versions.length > 0,
         startsOn: versions[0]?.effectiveFrom || null,
@@ -272,6 +503,7 @@ router.get(
           ledger.requests,
           ledger.adjustments,
           today,
+          yearStartMonth,
         ),
         requests: ledger.requests.reverse(),
       },
@@ -285,18 +517,24 @@ router.post(
     const { organizationId: orgId, userId, role } = req.user;
     const { type, from, to } = req.body || {};
     const halfDay = req.body?.halfDay === true;
+    const halfSession = halfDay ? req.body?.halfSession : null;
     const reason = String(req.body?.reason || "")
       .trim()
       .slice(0, 300);
     const today = todayInTz();
     const year = Number(today.slice(0, 4));
 
-    if (!CODES.includes(type)) throw fail(400, "Choose a leave type.");
+    const special = type === "SP";
+    if (!special && !CODES.includes(type))
+      throw fail(400, "Choose a leave type.");
+    if (special && (halfDay || from !== to))
+      throw fail(400, "Special Leave is one full day.");
     if (!isYmd(from) || !isYmd(to))
       throw fail(400, "Valid From and To dates are required.");
     if (to < from) throw fail(400, "To date can't be before From date.");
-    if (from.slice(0, 4) !== to.slice(0, 4))
-      throw fail(400, "Apply separately for each year (split at 31 December).");
+    const yearStart = await loadYearStart(req.user.organizationId);
+    if (leaveYear(from, yearStart) !== leaveYear(to, yearStart))
+      throw fail(400, "Apply separately for each leave year.");
     if (Number(from.slice(0, 4)) > year + 1)
       throw fail(400, "That date is too far ahead.");
     if (from < addDays(today, -BACKDATE_DAYS))
@@ -306,6 +544,8 @@ router.post(
       );
     if (halfDay && from !== to)
       throw fail(400, "A half day must be a single date.");
+    if (halfDay && !["FIRST", "SECOND"].includes(halfSession))
+      throw fail(400, "Choose First half or Second half.");
     if (!reason) throw fail(400, "Please write a reason.");
 
     const result = await withLock(`${orgId}:${userId}`, async () => {
@@ -314,7 +554,7 @@ router.post(
         loadVersions(orgId),
         loadLedger(orgId, userId),
       ]);
-      if (!versions.length)
+      if (!special && !versions.length)
         throw fail(409, "The Super Admin has not set the leave policy yet.");
 
       const live = ledger.requests.filter((r) =>
@@ -327,25 +567,44 @@ router.post(
       if (!days)
         throw fail(400, "These dates are only weekly offs / holidays.");
       if (halfDay) days = 0.5;
+      if (type === "SL" && days > MAX_SL_DAYS)
+        throw fail(
+          400,
+          "Limit exceeded: you can take only 1 Sick Leave at a time.",
+        );
+
+      // Special Leave ka balance nahi hota: date profile se match honi chahiye
+      if (special) {
+        const allowed = await specialDates({
+          orgId,
+          userId,
+          minDate: addDays(today, -BACKDATE_DAYS),
+          maxYear: year + 1,
+        });
+        if (!allowed.some((d) => d.date === from))
+          throw fail(400, "Special Leave is not available on this date.");
+      }
 
       // Check today's balance AND the balance of the year being applied for,
       // so this leave can't eat into one already booked for next year.
       const all = [...live, { type, from, days, status: "PENDING" }];
-      const fromYear = Number(from.slice(0, 4));
+      const nowYear = leaveYear(today, yearStart);
+      const fromYear = leaveYear(from, yearStart);
       const points = [today];
-      if (fromYear > year) points.push(from);
-      if (fromYear < year) points.push(`${fromYear}-12-31`);
+      if (fromYear > nowYear) points.push(from);
+      if (fromYear < nowYear) points.push(leaveYearEnd(fromYear, yearStart));
       for (const r of all)
-        if (r.type === type && Number(r.from.slice(0, 4)) > year)
+        if (r.type === type && leaveYear(r.from, yearStart) > nowYear)
           points.push(r.from);
 
-      for (const asOf of points) {
+      for (const asOf of special ? [] : points) {
         const bal = balancesFor(
           user,
           versions,
           all,
           ledger.adjustments,
           asOf,
+          yearStart,
         ).find((b) => b.code === type);
         if (bal.available < 0)
           throw fail(409, `Not enough ${bal.name} balance for ${days} day(s).`);
@@ -362,6 +621,8 @@ router.post(
             to_date: to,
             days,
             half_day: halfDay,
+            // sirf half day pe bhejte hain
+            ...(halfDay ? { half_session: halfSession } : {}),
             reason,
           })
           .select()
@@ -395,6 +656,28 @@ router.post(
         "Leave request",
         `${nameOf(result.user)} applied for ${result.days} day(s) ${type}`,
       );
+    }
+
+    // "Notify" mein chune hue log. Leave type aur reason unhe NAHI bhejte
+    // (sick leave / reason private ho sakta hai).
+    const wanted = Array.isArray(req.body?.notify)
+      ? req.body.notify.slice(0, MAX_NOTIFY).map(String)
+      : [];
+    if (wanted.length) {
+      // leave save ho chuki hai, isliye notify fail ho to bhi error nahi dena
+      try {
+        const ids = (await colleagues(orgId, userId))
+          .map((p) => p.id)
+          .filter((id) => wanted.includes(String(id)));
+        notify(
+          orgId,
+          ids,
+          "Leave update",
+          `${nameOf(result.user)} requested leave: ${from}${to !== from ? ` to ${to}` : ""}`,
+        );
+      } catch (e) {
+        console.error("leave notify failed:", e?.message || e);
+      }
     }
 
     res.status(201).json({
@@ -594,17 +877,15 @@ router.put(
           .gt("effective_from", effectiveFrom),
       );
     must(
-      await supabase
-        .from("leave_policies")
-        .upsert(
-          {
-            organization_id: orgId,
-            effective_from: effectiveFrom,
-            config: { types },
-            created_by: userId,
-          },
-          { onConflict: "organization_id,effective_from" },
-        ),
+      await supabase.from("leave_policies").upsert(
+        {
+          organization_id: orgId,
+          effective_from: effectiveFrom,
+          config: { types },
+          created_by: userId,
+        },
+        { onConflict: "organization_id,effective_from" },
+      ),
     );
     res.json({ success: true, message: "Leave policy saved." });
   }),
@@ -617,6 +898,7 @@ router.get(
   handle(async (req, res) => {
     const orgId = req.user.organizationId;
     const today = todayInTz();
+    const yearStart = await loadYearStart(orgId);
     const [people, versions, ledger] = await Promise.all([
       fetchAll(() =>
         supabase
@@ -643,6 +925,7 @@ router.get(
             ledger.requests.filter(mine),
             ledger.adjustments.filter(mine),
             today,
+            yearStart,
           ),
         };
       })
@@ -669,9 +952,10 @@ router.post(
     await getUser(orgId, employeeId); // same organization only
     // if the policy only starts next year, an opening balance belongs there
     const versions = await loadVersions(orgId);
+    const yearStart = await loadYearStart(orgId);
     const adjustYear = Math.max(
-      Number(todayInTz().slice(0, 4)),
-      Number(versions[0]?.effectiveFrom.slice(0, 4) || 0),
+      leaveYear(todayInTz(), yearStart),
+      versions[0] ? leaveYear(versions[0].effectiveFrom, yearStart) : 0,
     );
     must(
       await supabase.from("leave_adjustments").insert({
