@@ -189,11 +189,42 @@ export default function Leave() {
                 />
             </svg>
             <div style={S.body}>
+                <svg style={S.headerArt} viewBox="0 0 200 90" aria-hidden="true">
+                    <g fill={tint(0.25)}>
+                        <path d="M55 85C20 80 8 55 10 30C35 40 55 60 55 85Z" />
+                        <path d="M60 85C35 70 32 42 42 20C58 38 66 62 60 85Z" />
+                        <path d="M140 85C180 82 192 55 190 32C165 42 142 62 140 85Z" />
+                    </g>
+                    <rect x="52" y="14" width="96" height="71" rx="8" fill="#fff" />
+                    <path d="M52 22a8 8 0 0 1 8-8h80a8 8 0 0 1 8 8v10H52Z" fill={tint(0.55)} />
+                    <path
+                        d="M70 7v14M130 7v14"
+                        stroke={tint(0.7)}
+                        strokeWidth="6"
+                        strokeLinecap="round"
+                    />
+                    <path
+                        d="M64 44h8M82 44h8M100 44h8M118 44h8M64 58h8M82 58h8M100 58h8M64 72h8M82 72h8"
+                        stroke={tint(0.3)}
+                        strokeWidth="8"
+                    />
+                    <circle cx="142" cy="66" r="20" fill="#fff" stroke={BLUE} strokeWidth="5" />
+                    <path
+                        d="M142 55v11h10"
+                        fill="none"
+                        stroke={BLUE}
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                    />
+                </svg>
                 <div style={S.header}>
                     <span style={S.headerIcon}>
                         <Icon name="ti-calendar-event" size={fontSize["5xl"]} />
                     </span>
-                    <h1 style={S.title}>Leave</h1>
+                    <div>
+                        <h1 style={S.title}>Leave</h1>
+                        <div style={S.muted}>Manage your leaves and view history</div>
+                    </div>
                 </div>
                 <div style={S.tabs}>
                     {tabs.map((t) => (
@@ -202,7 +233,7 @@ export default function Leave() {
                             style={tab === t.id ? S.tabOn : S.tab}
                             onClick={() => setTab(t.id)}
                         >
-                            {t.label}
+                            <Icon name={TAB_ICONS[t.id]} /> {t.label}
                         </button>
                     ))}
                 </div>
@@ -309,15 +340,24 @@ function Table({
     head,
     empty,
     children,
+    fill,
 }: {
+    fill?: boolean; // bachi hui poori height le
     title: string;
     head: string[];
     empty: string;
     children: ReactNode[];
 }) {
     return (
-        <div style={S.card}>
-            <Heading icon="ti-list">{title}</Heading>
+        <div
+            style={{
+                ...S.card,
+                ...(fill
+                    ? { flex: 1, display: "flex", flexDirection: "column", marginBottom: 0 }
+                    : {}),
+            }}
+        >
+            <Heading icon="ti-clock">{title}</Heading>
             <div style={{ overflowX: "auto" }}>
                 <table
                     style={{ width: "100%", borderCollapse: "collapse", fontSize: fontSize.base }}
@@ -335,7 +375,7 @@ function Table({
                 </table>
             </div>
             {!children.length && (
-                <div style={S.empty}>
+                <div style={{ ...S.empty, ...(fill ? { flex: 1, justifyContent: "center" } : {}) }}>
                     <span style={{ ...S.circle, background: tint(0.08), color: BLUE }}>
                         <Icon name="ti-calendar-time" size={fontSize["7xl"]} />
                     </span>
@@ -346,6 +386,12 @@ function Table({
     );
 }
 
+const TAB_ICONS: Record<string, string> = {
+    mine: "ti-user",
+    approvals: "ti-circle-check",
+    team: "ti-scale",
+    policy: "ti-file-text",
+};
 const HALF_LABEL = { FIRST: "First half", SECOND: "Second half" };
 
 // Right side se khulne wala "Request Leave" panel. Form ka saara data isi ke
@@ -811,6 +857,12 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
                 <Banner>Leave credits start from {fmt(mine.startsOn)}.</Banner>
             )}
 
+            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
+                <button style={S.btn} onClick={() => setOpen(true)}>
+                    <Icon name="ti-edit" /> Apply Leave <Icon name="ti-arrow-right" />
+                </button>
+            </div>
+
             <div style={S.grid}>
                 {mine.balances.map((b) => {
                     const { rgb, icon } = LOOK[b.code];
@@ -826,8 +878,8 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
                             key={b.code}
                             style={{
                                 ...S.balance,
-                                borderTop: `3px solid rgb(${rgb})`,
-                                background: `linear-gradient(135deg, #fff 45%, rgba(${rgb}, 0.09))`,
+                                border: `1px solid rgba(${rgb}, 0.35)`,
+                                background: `linear-gradient(135deg, rgba(${rgb}, 0.04), rgba(${rgb}, 0.14))`,
                             }}
                         >
                             <svg
@@ -848,29 +900,46 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
                                     color: `rgb(${rgb})`,
                                 }}
                             >
-                                <Icon name={icon} size={fontSize["5xl"]} />
+                                <Icon name={icon} size={fontSize["4xl"]} />
+                            </span>
+                            <span style={{ ...S.mark, color: `rgba(${rgb}, 0.28)` }}>
+                                <Icon
+                                    name={
+                                        b.code === "CL"
+                                            ? "ti-leaf"
+                                            : b.code === "SL"
+                                              ? "ti-heart-plus"
+                                              : icon
+                                    }
+                                    size={40}
+                                />
                             </span>
                             <div style={{ position: "relative", minWidth: 0 }}>
                                 <div style={{ fontWeight: 600 }}>{NAMES[b.code]}</div>
-                                <div style={S.big}>{b.available}</div>
-                                <div style={S.muted}>days available</div>
+                                <div>
+                                    <span style={S.big}>{b.available}</span>{" "}
+                                    <span style={S.muted}>days available</span>
+                                </div>
                                 <div
                                     style={{
                                         display: "flex",
                                         flexWrap: "wrap",
                                         gap: 6,
-                                        marginTop: 8,
+                                        marginTop: 6,
                                     }}
                                 >
                                     {chips.map((c) => (
-                                        <span key={c} style={S.chip}>
+                                        <span
+                                            key={c}
+                                            style={{ ...S.chip, background: `rgba(${rgb}, 0.14)` }}
+                                        >
                                             {c}
                                         </span>
                                     ))}
                                 </div>
                                 {b.rule && (
                                     <div style={{ ...S.muted, marginTop: 6 }}>
-                                        {b.rule.amount}{" "}
+                                        <Icon name="ti-calendar" size={14} /> {b.rule.amount}{" "}
                                         {b.rule.frequency === "MONTHLY"
                                             ? "every month"
                                             : "once a year"}
@@ -880,12 +949,6 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
                         </div>
                     );
                 })}
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
-                <button style={S.btn} onClick={() => setOpen(true)}>
-                    <Icon name="ti-edit" /> Apply Leave
-                </button>
             </div>
 
             {open && (
@@ -898,8 +961,17 @@ function MyLeave({ mine, act, busy }: { mine: Mine; act: Act; busy: boolean }) {
             )}
 
             <Table
+                fill
                 title="My Leave History"
-                head={["Type", "Dates", "Days", "Reason", "Status", ""]}
+                head={[
+                    "Type",
+                    "Dates",
+                    "Days",
+                    "Reason",
+                    "Status",
+                    // Cancel wala column sirf tab jab koi request ho
+                    ...(mine.requests.length ? [""] : []),
+                ]}
                 empty="No leave applied yet."
             >
                 {mine.requests.map((r) => (
@@ -1273,21 +1345,28 @@ function WorkingDays() {
                         <button
                             key={label}
                             aria-pressed={!off.includes(d)}
-                            style={{ ...(off.includes(d) ? S.tab : S.tabOn), padding: "7px 12px" }}
+                            style={{
+                                ...(off.includes(d) ? S.tab : S.tabOn),
+                                padding: "7px 16px",
+                                borderRadius: radius.pill,
+                                minWidth: 56,
+                            }}
                             onClick={() => toggle(d)}
                         >
                             {label}
                         </button>
                     ))}
-                    <button
-                        style={{ ...S.btn, marginLeft: 24 }}
-                        disabled={saving || off.length === 7}
-                        onClick={save}
-                    >
-                        <Icon name="ti-device-floppy" /> Save working days
-                    </button>
                 </div>
                 {note && <Popup text={note} ok={note === "Saved."} onClose={() => setNote("")} />}
+            </div>
+            <div style={S.saveSide}>
+                <button
+                    style={{ ...S.btn, padding: "12px 24px" }}
+                    disabled={saving || off.length === 7}
+                    onClick={save}
+                >
+                    <Icon name="ti-device-floppy" /> Save working days
+                </button>
             </div>
         </div>
     );
@@ -1431,6 +1510,7 @@ function Policy({ act, busy }: { act: Act; busy: boolean }) {
                     justifyContent: "center",
                     border: "none",
                     color: "#17181C",
+                    marginTop: 0,
                     marginBottom: 0,
                 }}
             >
@@ -1443,7 +1523,10 @@ function Policy({ act, busy }: { act: Act; busy: boolean }) {
                 </span>
             </div>
             {versions.length > 0 && (
-                <div style={{ ...S.muted, marginTop: 8 }}>
+                <div style={{ ...S.muted, ...S.inline, marginTop: 10 }}>
+                    <span style={{ color: BLUE }}>
+                        <Icon name="ti-refresh" />
+                    </span>
                     Saved changes: {versions.map((v) => fmt(v.effectiveFrom)).join(", ")}
                 </div>
             )}
@@ -1665,7 +1748,13 @@ const surface: CSSProperties = {
 };
 const S: Record<string, CSSProperties> = {
     root: {
+        // screenshot wala purple theme, sirf Leave page par
+        ...({ "--brand-blue": "#5b2bb5", "--brand-blue-rgb": "91, 43, 181" } as CSSProperties),
         position: "relative",
+        display: "flex",
+        flexDirection: "column",
+        minHeight: "100vh",
+        textAlign: "left",
         fontFamily: fontFamily.base,
         fontSize: fontSize.base,
         color: "#17181C",
@@ -1679,26 +1768,40 @@ const S: Record<string, CSSProperties> = {
         height: 110,
         pointerEvents: "none",
     },
-    body: { position: "relative", padding: "20px 16px 40px", boxSizing: "border-box" },
-    header: { display: "flex", alignItems: "center", gap: 12, marginBottom: 16 },
+    body: {
+        position: "relative",
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        padding: "20px 16px 16px",
+        boxSizing: "border-box",
+    },
+    header: { display: "flex", alignItems: "center", gap: 12, marginBottom: 14 },
+    headerArt: {
+        position: "absolute",
+        top: 4,
+        right: 16,
+        width: 200,
+        height: 90,
+        pointerEvents: "none",
+    },
+    mark: { position: "absolute", right: 14, bottom: 10, pointerEvents: "none" },
     headerIcon: {
         display: "grid",
         placeItems: "center",
-        width: 40,
-        height: 40,
+        width: 52,
+        height: 52,
         borderRadius: radius.md,
         background: tint(0.12),
         color: BLUE,
     },
-    title: { fontSize: fontSize["5xl"], margin: 0 },
+    title: { fontSize: fontSize["5xl"], margin: 0, textAlign: "left" },
     row: { display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 },
     tabs: {
         display: "flex",
         gap: 10,
         flexWrap: "wrap",
         marginBottom: 14,
-        paddingBottom: 12,
-        borderBottom: `2px solid ${tint(0.18)}`,
     },
     adjust: {
         ...surface,
@@ -1747,6 +1850,12 @@ const S: Record<string, CSSProperties> = {
         borderRight: `1px solid ${tint(0.14)}`,
         color: BLUE,
     },
+    saveSide: {
+        display: "flex",
+        alignItems: "center",
+        paddingLeft: 24,
+        borderLeft: `1px solid ${tint(0.14)}`,
+    },
     rule: {
         display: "grid",
         gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
@@ -1762,7 +1871,7 @@ const S: Record<string, CSSProperties> = {
     },
     grid: {
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+        gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
         gap: 14,
         marginBottom: 14,
     },
@@ -1772,9 +1881,9 @@ const S: Record<string, CSSProperties> = {
         position: "relative",
         overflow: "hidden",
         display: "flex",
-        gap: 16,
+        gap: 12,
         alignItems: "flex-start",
-        padding: 16,
+        padding: "12px 14px",
     },
     blob: {
         position: "absolute",
@@ -1788,8 +1897,8 @@ const S: Record<string, CSSProperties> = {
         position: "relative",
         display: "grid",
         placeItems: "center",
-        width: 52,
-        height: 52,
+        width: 44,
+        height: 44,
         flexShrink: 0,
         borderRadius: radius.circle,
     },
@@ -1820,7 +1929,7 @@ const S: Record<string, CSSProperties> = {
         margin: "0 0 12px",
     },
     muted: { color: "#767F92", fontSize: fontSize.sm, fontWeight: 500 },
-    big: { fontSize: fontSize["7xl"], fontWeight: 700, lineHeight: 1.15 },
+    big: { fontSize: fontSize["5xl"], fontWeight: 700, lineHeight: 1.15 },
     input: {
         border: `1px solid ${tint(0.2)}`,
         borderRadius: radius.sm,
@@ -1849,7 +1958,8 @@ const S: Record<string, CSSProperties> = {
         flexDirection: "column",
         alignItems: "center",
         gap: 8,
-        padding: "18px 10px",
+        padding: "22px 10px",
+        color: BLUE,
         fontWeight: 600,
         border: `1px solid ${tint(0.08)}`,
     },
