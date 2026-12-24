@@ -42,13 +42,13 @@ const menuItems: MenuItem[] = [
         label: "Home",
         icon: "ti ti-smart-home",
         path: "/report",
-        roles: EVERYONE,
+        roles: SUPER_ADMIN_ONLY,
     },
     {
         label: "Leave",
         icon: "ti ti-calendar-event",
         path: "/leave",
-        roles: EVERYONE,
+        roles: SUPER_ADMIN_ONLY,
     },
     // ---- Blue Collar (manpower-based) links: day-to-day first ----
     {
