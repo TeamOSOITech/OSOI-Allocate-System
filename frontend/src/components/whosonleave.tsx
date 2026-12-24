@@ -20,6 +20,7 @@ type LeaveRow = {
     photoUrl: string | null;
     fromDate: string;
     toDate: string;
+    session?: "FIRST" | "SECOND" | "HALF" | "FULL";
     isMe: boolean;
 };
 
@@ -38,6 +39,13 @@ const nice = (ymd: string) => {
 
 const range = (r: LeaveRow) =>
     r.fromDate === r.toDate ? nice(r.fromDate) : `${nice(r.fromDate)} – ${nice(r.toDate)}`;
+
+const SESSION_LABEL = {
+    FIRST: "First half",
+    SECOND: "Second half",
+    HALF: "Half day",
+    FULL: "Full day",
+};
 
 const initials = (name: string) =>
     name
@@ -156,6 +164,17 @@ export default function WhosOnLeave({
                     {r.isMe && <span style={s.me}>You</span>}
                 </div>
                 <div style={s.meta}>{r.designation || r.team || "\u00A0"}</div>
+                <span
+                    style={{
+                        ...s.session,
+                        // half day alag rang mein, taaki turant dikhe
+                        ...(r.session && r.session !== "FULL"
+                            ? { background: "#FEF3C7", color: "#92400E" }
+                            : {}),
+                    }}
+                >
+                    {SESSION_LABEL[r.session || "FULL"]}
+                </span>
             </div>
             <span style={s.datePill}>
                 <i className="ti ti-calendar-event" aria-hidden="true" />
@@ -256,6 +275,16 @@ function getStyles(blue: string, narrow: boolean): Record<string, CSSProperties>
             gap: 6,
             cursor: "pointer",
             fontFamily: fontFamily.base,
+        },
+        session: {
+            display: "inline-block",
+            marginTop: 3,
+            padding: "0 7px",
+            borderRadius: radius.pill,
+            fontSize: 10,
+            fontWeight: 600,
+            background: withAlpha(blue, 0.12),
+            color: blue,
         },
         countBadge: {
             background: blue,
@@ -370,7 +399,7 @@ function getStyles(blue: string, narrow: boolean): Record<string, CSSProperties>
         },
         name: {
             fontSize: fontSize.md,
-            fontWeight: fontWeight.bold,
+            fontWeight: fontWeight.medium,
             color: INK,
             whiteSpace: "nowrap",
             overflow: "hidden",

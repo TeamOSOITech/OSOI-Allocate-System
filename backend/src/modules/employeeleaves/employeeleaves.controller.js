@@ -123,7 +123,7 @@ async function whosOnLeave(req, res) {
     //   2. a day marked "Leave" on the Attendance page      -> attendance
     // A day saved as Present / Absent on the Attendance page wins over a
     // leave period for that day (same rule the Attendance page uses).
-    const [lv, att] = await Promise.all([
+    const [lv, att, half] = await Promise.all([
       supabase
         .from("employee_leaves")
         .select("employee_id, from_date, to_date")
@@ -139,7 +139,19 @@ async function whosOnLeave(req, res) {
         .gte("attendance_date", today)
         .lte("attendance_date", last)
         .limit(10000),
+      // half days are not copied to employee_leaves, so read them here
+      supabase
+        .from("leave_requests")
+        .select("*")
+        .eq("organization_id", orgId)
+        .eq("status", "APPROVED")
+        .eq("half_day", true)
+        .gte("from_date", today)
+        .lte("from_date", last)
+        .limit(2000),
     ]);
+    if (half.error)
+      console.error("whosOnLeave: half day read failed:", half.error.message);
     if (lv.error) throw lv.error;
     if (att.error)
       console.error("whosOnLeave: attendance read failed:", att.error.message);
@@ -189,6 +201,17 @@ async function whosOnLeave(req, res) {
         runs.push({ id, fromDate: days[i], toDate });
         i = j + 1;
       }
+    }
+    // approved half days; a full day leave on the same date wins
+    for (const h of half.error ? [] : half.data || []) {
+      const id = String(h.employee_id);
+      if (perEmp.get(id)?.days.has(h.from_date)) continue;
+      runs.push({
+        id,
+        fromDate: h.from_date,
+        toDate: h.from_date,
+        session: h.half_session || "HALF",
+      });
     }
     if (runs.length === 0)
       return res.json({
@@ -255,6 +278,7 @@ async function whosOnLeave(req, res) {
         photoUrl: p.photo_url || null,
         fromDate: r.fromDate,
         toDate: r.toDate,
+        session: r.session || "FULL",
         isMe: r.id === me,
       });
     }
