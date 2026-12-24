@@ -5,7 +5,7 @@ import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import { authFetch } from "../../utils/authFetch";
 import { useRoleLabels } from "../../context/roleLabelsContext";
 import MyPendingApprovals from "../../components/mypendingapprovals";
-import { useCollarMode } from "../../context/collarmode";
+import PersonalDetailsPanel from "../../components/personalDetailsPanel";
 import { canBeReportingManager } from "../../utils/reportingHierarchy";
 //import Sidebar from "../../components/sidebar";
 
@@ -128,6 +128,7 @@ function useIsMobile() {
 type EntityStatus = "Active" | "Inactive";
 
 type Employee = {
+    collarType?: "WHITE" | "BLUE";
     id: number;
     employeeCode: string;
     name: string;
@@ -169,6 +170,7 @@ const ROLE_OPTIONS: { value: string; label: string }[] = [
     { value: "PROCESS_LEAD", label: "Process Lead" },
     { value: "VERTICAL_HEAD", label: "Vertical Head" },
     { value: "TEAM_MEMBER", label: "Team Member" },
+    { value: "HR", label: "HR" },
 ];
 
 // NEW: which roles each tier is allowed to ASSIGN in the Role dropdown.
@@ -288,10 +290,30 @@ const GLOBAL_CSS = `
 }
 `;
 
+// The list holds both work types, so agent-based people are marked.
+function AgentBadge({ inline }: { inline?: boolean }) {
+    return (
+        <span
+            style={{
+                display: "inline-block",
+                marginLeft: inline ? 0 : 6,
+                flexShrink: 0,
+                padding: "1px 8px",
+                borderRadius: 999,
+                background: "#E0E7FF",
+                color: "#4338CA",
+                fontSize: 11,
+                fontWeight: 700,
+                verticalAlign: "middle",
+            }}
+        >
+            Agent
+        </span>
+    );
+}
+
 export default function Employees() {
     const isMobile = useIsMobile();
-    // Only the people of the mode picked on Home (White / Blue Collar).
-    const { mode: collarMode } = useCollarMode();
     //const [sidebarOpen, setSidebarOpen] = useState(false);
 
     // Custom org-specific role display names — see
@@ -306,7 +328,7 @@ export default function Employees() {
     // backend — Ops Manager / Super Admin). Everyone else gets a
     // read-only view. Role values are the new 6-tier codes — see
     // backend src/config/permissions.js.
-    let currentUser: { role?: string; id?: string | number } | null = null;
+    let currentUser: { role?: string; id?: string | number; email?: string } | null = null;
     try {
         const userStr = localStorage.getItem("user");
         currentUser = userStr ? JSON.parse(userStr) : null;
@@ -339,6 +361,7 @@ export default function Employees() {
     // matches backend, which has none.
     const EDITABLE_TARGET_ROLES: Record<string, string[]> = {
         SUPER_ADMIN: [
+            "HR",
             "TEAM_MEMBER",
             "VERTICAL_HEAD",
             "PROCESS_LEAD",
@@ -430,6 +453,19 @@ export default function Employees() {
     const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
 
     const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+    // personal details / documents panel: Global Admin (view + edit) and the
+    // employee's own Reporting Manager (view only). Backend enforces the same.
+    const [personalMode, setPersonalMode] = useState<"view" | "edit" | null>(null);
+    const canEditPersonal = role === "SUPER_ADMIN";
+    const myEmailLc = String(currentUser?.email || "")
+        .trim()
+        .toLowerCase();
+    const canViewPersonalOf = (e: Employee | null | undefined) =>
+        role === "SUPER_ADMIN" ||
+        (!!myEmailLc &&
+            String(e?.reportingManager || "")
+                .trim()
+                .toLowerCase() === myEmailLc);
 
     // ---- Drawer edit mode ----
     // isEditingDrawer=false -> read-only view (opened via the expand icon).
@@ -566,7 +602,7 @@ export default function Employees() {
         setLoading(true);
         setError("");
         try {
-            const res = await authFetch(`${apiBase}/api/employees?collar=${collarMode}`, {
+            const res = await authFetch(`${apiBase}/api/employees?collar=ALL`, {
                 cache: "no-store",
             });
             if (!res.ok) throw new Error("Failed to load employees");
@@ -607,7 +643,7 @@ export default function Employees() {
     useEffect(() => {
         fetchEmployees();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [collarMode]);
+    }, []);
 
     useEffect(() => {
         fetchTeams();
@@ -807,6 +843,9 @@ export default function Employees() {
                 }
             }
             payload.exitDate = exitYmd || null;
+
+            // Employee ID: trim; empty is saved as null.
+            payload.employeeCode = String(payload.employeeCode ?? "").trim() || null;
 
             const roleChanged = (payload.role || "") !== (selectedEmployee?.role || "");
             if (!canEditRoleFor(selectedEmployee)) {
@@ -1520,6 +1559,9 @@ export default function Employees() {
                                                             >
                                                                 <span style={styles.tdNameText}>
                                                                     {emp.name}
+                                                                    {emp.collarType === "BLUE" && (
+                                                                        <AgentBadge />
+                                                                    )}
                                                                 </span>
                                                                 <span style={styles.tdMuted}>
                                                                     {emp.designation}
@@ -1732,7 +1774,24 @@ export default function Employees() {
                                                 </div>
 
                                                 <div style={styles.cardNameBlock}>
-                                                    <span style={styles.cardName}>{emp.name}</span>
+                                                    {/* name + Agent badge share one row, so the badge sits
+                                                        beside the name instead of pushing the role down */}
+                                                    <div
+                                                        style={{
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            gap: 8,
+                                                            minWidth: 0,
+                                                            maxWidth: "100%",
+                                                        }}
+                                                    >
+                                                        <span style={styles.cardName}>
+                                                            {emp.name}
+                                                        </span>
+                                                        {emp.collarType === "BLUE" && (
+                                                            <AgentBadge inline />
+                                                        )}
+                                                    </div>
                                                     <span style={styles.cardDesignation}>
                                                         {emp.designation}
                                                     </span>
@@ -2051,6 +2110,27 @@ export default function Employees() {
                                             </button>
                                         )}
 
+                                        {canEditPersonal && (
+                                            <button
+                                                type="button"
+                                                style={styles.drawerEditBtn}
+                                                onClick={() => setPersonalMode("edit")}
+                                            >
+                                                <i className="ti ti-file-plus" /> Add details
+                                            </button>
+                                        )}
+                                        {canViewPersonalOf(selectedEmployee) && (
+                                            <button
+                                                type="button"
+                                                style={styles.drawerEditBtn}
+                                                onClick={() => setPersonalMode("view")}
+                                                title="View personal details"
+                                                aria-label="View personal details"
+                                            >
+                                                <i className="ti ti-eye" />
+                                            </button>
+                                        )}
+
                                         {canResetPassword(selectedEmployee) && (
                                             <button
                                                 type="button"
@@ -2102,9 +2182,22 @@ export default function Employees() {
 
                                 <div style={styles.detailsRow}>
                                     <span style={styles.detailsLabel}>Employee ID</span>
-                                    <span style={styles.detailsValue}>
-                                        {drawerData.employeeCode}
-                                    </span>
+                                    {isEditingDrawer ? (
+                                        <input
+                                            type="text"
+                                            className="emp-drawer-input"
+                                            style={styles.detailsInput}
+                                            value={drawerData.employeeCode || ""}
+                                            onChange={(e) =>
+                                                updateEditField("employeeCode", e.target.value)
+                                            }
+                                            placeholder="Employee ID"
+                                        />
+                                    ) : (
+                                        <span style={styles.detailsValue}>
+                                            {drawerData.employeeCode}
+                                        </span>
+                                    )}
                                 </div>
 
                                 {/* CHANGED: Role — always visible. Editable in edit mode
@@ -2536,6 +2629,17 @@ export default function Employees() {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {personalMode && selectedEmployee && (
+                <PersonalDetailsPanel
+                    key={`${selectedEmployee.id}-${personalMode}`}
+                    userId={String(selectedEmployee.id)}
+                    name={selectedEmployee.name}
+                    mode={personalMode}
+                    canEdit={canEditPersonal}
+                    onClose={() => setPersonalMode(null)}
+                />
             )}
 
             {/* Reset 2FA modal — Global Admin only */}

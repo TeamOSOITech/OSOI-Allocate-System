@@ -66,6 +66,8 @@ async function attachPendingApprovals(products, organizationId) {
     time_taken: req.payload?.time_taken ?? null,
     time_unit: req.payload?.time_unit ?? null,
     teams: req.payload?.teams || [],
+    is_full_day: req.payload?.is_full_day === true,
+    duties: req.payload?.duties || [],
     has_case_number: req.payload?.has_case_number ?? true,
     hidden: false,
     approvalStatus: "PENDING_CREATE",
@@ -176,6 +178,8 @@ const createProduct = async (req, res) => {
       teams,
       has_case_number,
       status,
+      is_full_day,
+      duties,
     } = req.body;
 
     if (status !== undefined && !["Active", "Inactive"].includes(status)) {
@@ -212,11 +216,72 @@ const createProduct = async (req, res) => {
     }
 
     const product = await productService.createProduct(
-      { product_name, time_taken, time_unit, teams, has_case_number, status },
+      {
+        product_name,
+        time_taken,
+        time_unit,
+        teams,
+        has_case_number,
+        status,
+        is_full_day,
+        duties,
+      },
       req.user.organizationId,
     );
 
     return res.status(201).json({ success: true, data: product });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const getDutyOptions = async (req, res) => {
+  try {
+    const data = await productService.getDutyOptions(req.user.organizationId);
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const getDesignationDuties = async (req, res) => {
+  try {
+    const data = await productService.getDesignationDuties(
+      req.user.organizationId,
+    );
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const listDutyMaster = async (req, res) => {
+  try {
+    const data = await productService.listDutyMaster(req.user.organizationId);
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, 500);
+  }
+};
+
+const createDuties = async (req, res) => {
+  try {
+    const raw = req.body?.duties ?? req.body?.duty ?? "";
+    const duties = Array.isArray(raw) ? raw : String(raw).split(/[,;\n]+/);
+    const result = await productService.createDuties(req.user.organizationId, {
+      designation: req.body?.designation,
+      duties,
+    });
+    return res.status(201).json({ success: true, data: result });
+  } catch (error) {
+    return sendError(res, error, error.statusCode || 500);
+  }
+};
+
+const deleteDuty = async (req, res) => {
+  try {
+    await productService.deleteDuty(req.params.id, req.user.organizationId);
+    return res.status(200).json({ success: true });
   } catch (error) {
     return sendError(res, error, 500);
   }
@@ -275,6 +340,23 @@ function parseCaseNumberCell(raw) {
   if (["yes", "y", "true", "1"].includes(v)) return true;
   if (["no", "n", "false", "0"].includes(v)) return false;
   return null;
+}
+
+// NEW: "Time Taken" may say Full Day (Agent service: saved as 8 hours + the
+// is_full_day flag, exactly like the Add Service form does).
+function isFullDayCell(raw) {
+  return /^full[\s_-]*day$/i.test((raw ?? "").toString().trim());
+}
+
+// NEW: optional "Duties" column for Full Day services - comma / semicolon /
+// new-line separated. Any duty name is accepted (new ones can be typed in
+// the form too); cleanDuties() in the service trims and de-duplicates.
+function parseDutiesCell(raw) {
+  return (raw ?? "")
+    .toString()
+    .split(/[,;\n]/)
+    .map((d) => d.trim())
+    .filter(Boolean);
 }
 
 async function parseProductBulkRows(filePath, originalFilename) {
@@ -339,9 +421,10 @@ async function processProductBulkRows(rows, orgId) {
     // the actual uploaded sheet, so every single row failed with
     // "Missing Product Name" no matter what was in the file.
     const product_name = row["Service Name"]?.toString().trim() || null;
-    const { value: time_taken, unit: time_unit } = parseTimeTaken(
-      row["Time Taken"],
-    );
+    const is_full_day = isFullDayCell(row["Time Taken"]);
+    const { value: time_taken, unit: time_unit } = is_full_day
+      ? { value: 8, unit: "hours" } // a full day counts as 8 hours
+      : parseTimeTaken(row["Time Taken"]);
 
     const identifier = product_name || `Row ${rowNumber}`;
 
@@ -383,7 +466,21 @@ async function processProductBulkRows(rows, orgId) {
       continue;
     }
 
-    const has_case_number = parseCaseNumberCell(row["Case Number"]);
+    const duties = parseDutiesCell(row["Duties"]);
+    if (duties.length > 0 && !is_full_day) {
+      results.push({
+        identifier,
+        row: rowNumber,
+        success: false,
+        message: '"Duties" can only be given when Time Taken is "Full Day"',
+      });
+      failedCount++;
+      continue;
+    }
+
+    const has_case_number = parseCaseNumberCell(
+      String(row["Case Number"] ?? "").trim() || (is_full_day ? "No" : ""),
+    );
     if (has_case_number === null) {
       results.push({
         identifier,
@@ -397,7 +494,15 @@ async function processProductBulkRows(rows, orgId) {
 
     try {
       await productService.createProduct(
-        { product_name, time_taken, time_unit, teams, has_case_number },
+        {
+          product_name,
+          time_taken,
+          time_unit,
+          teams,
+          has_case_number,
+          is_full_day,
+          duties,
+        },
         orgId,
       );
       results.push({ identifier, row: rowNumber, success: true });
@@ -493,6 +598,8 @@ const updateProduct = async (req, res) => {
       teams,
       has_case_number,
       status,
+      is_full_day,
+      duties,
     } = req.body;
 
     if (status !== undefined && !["Active", "Inactive"].includes(status)) {
@@ -524,7 +631,16 @@ const updateProduct = async (req, res) => {
 
     const product = await productService.updateProduct(
       id,
-      { product_name, time_taken, time_unit, teams, has_case_number, status },
+      {
+        product_name,
+        time_taken,
+        time_unit,
+        teams,
+        has_case_number,
+        status,
+        is_full_day,
+        duties,
+      },
       req.user.organizationId,
     );
 
@@ -597,6 +713,7 @@ async function downloadBulkProductTemplate(req, res) {
       { header: "Time Taken", key: "t", width: 16 }, // B
       { header: "Teams", key: "teams", width: 24 }, // C
       { header: "Case Number", key: "c", width: 14 }, // D
+      { header: "Duties", key: "d", width: 40 }, // E (Full Day only)
     ];
     ws.getRow(1).eachCell((cell) => {
       cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -613,6 +730,15 @@ async function downloadBulkProductTemplate(req, res) {
       t: "2 hours",
       teams: teams[0] || "",
       c: "Yes",
+    });
+
+    // Agent (Full Day) example: Time Taken = Full Day, plus its duties.
+    ws.addRow({
+      n: "Office Housekeeping",
+      t: "Full Day",
+      teams: teams[0] || "",
+      c: "No",
+      d: "Floor mopping, Pantry cleaning, Tea service",
     });
 
     const L = wb.addWorksheet("Lists", { state: "hidden" });
@@ -661,6 +787,11 @@ async function downloadBulkProductTemplate(req, res) {
 module.exports = {
   downloadBulkProductTemplate,
   getAllProducts,
+  getDutyOptions,
+  getDesignationDuties,
+  listDutyMaster,
+  createDuties,
+  deleteDuty,
   getProductById,
   createProduct,
   bulkUploadProducts,

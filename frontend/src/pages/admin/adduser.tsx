@@ -15,13 +15,14 @@ import { useCollarMode } from "../../context/collarmode";
 import HrDetailsModal, {
     EMPTY_HR_DETAILS,
     countHrFilled,
+    validateHrDetails,
     type HrDetails,
 } from "../../components/hrDetailsModal";
 
 const MOBILE_BREAKPOINT = 768;
 
-// Only these roles see the "HR Details" section on this form (PAN, Aadhaar,
-// PF/ESI ...), and only in Blue Collar mode (see canEditHr). Keep in sync with HR_ALLOWED_ROLES in
+// Only these roles see the optional "HR Details" section on this form (PAN,
+// Aadhaar, PF/ESI ...). Keep in sync with HR_ALLOWED_ROLES in
 // backend/src/modules/users/hrDetails.js — the backend is the real check.
 const HR_ALLOWED_ROLES = ["SUPER_ADMIN"];
 
@@ -46,6 +47,20 @@ const isProfessionalEmail = (email: string) => {
     if (!emailRegex.test(trimmed)) return false;
     const domain = trimmed.split("@")[1];
     return !BLOCKED_EMAIL_DOMAINS.includes(domain);
+};
+
+// Why an email is not acceptable ("" = it is fine). A name typed instead of an
+// email (no "@") gets its own, plain message.
+const emailProblem = (email: string): string => {
+    const v = email.trim();
+    if (!v) return "Please enter an email address.";
+    if (!v.includes("@"))
+        return "Please enter an email address (e.g. name@company.com), not a name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.toLowerCase()))
+        return "Please enter a valid email address (e.g. name@company.com).";
+    if (!isProfessionalEmail(v))
+        return "Please enter a company email address (Gmail, Yahoo, Outlook etc. are not allowed).";
+    return "";
 };
 
 // Password policy: at least 8 characters, containing at least one
@@ -261,6 +276,61 @@ const downloadXlsxFromApi = async (url: string, filename: string) => {
     }
 };
 
+// Excel header -> hrDetails key. Headers == the HR Details panel labels
+// (and HR_FIELDS labels in backend/src/modules/users/hrDetails.js, which is
+// what the sample sheet is built from). Only Super Admin's sheet has them.
+const HR_BULK_COLUMNS: Record<string, keyof HrDetails> = {
+    PAN: "panNo",
+    "Name on PAN": "nameOnPan",
+    Aadhaar: "aadhaarNo",
+    "Name on Aadhaar": "nameOnAadhaar",
+    UAN: "uanNo",
+    "PF No.": "pfNo",
+    "ESI No.": "esiNo",
+    "Voter ID": "voterId",
+    "Passport No.": "passportNo",
+    "Driving Licence No.": "drivingLicenceNo",
+    "Driving Licence valid upto": "drivingLicenceValidUpto",
+    "Marital Status": "maritalStatus",
+    "Marriage Date": "marriageDate",
+    "Physically Handicapped": "physicallyHandicapped",
+    Nationality: "nationality",
+    Grade: "grade",
+    Level: "level",
+    "Application Date": "applicationDate",
+    "Interview Date": "interviewDate",
+    "Confirmation Date": "confirmationDate",
+    "Last Increment Date": "lastIncrementDate",
+    "PF Start Date": "pfStartDate",
+    "EPS Start Date": "epsStartDate",
+    "ESI Start Date": "esiStartDate",
+    "Termination Reason": "terminationReason",
+    "PF Left Reason": "pfLeftReason",
+    "ESI Left Reason": "esiLeftReason",
+};
+const HR_BULK_DATE_KEYS: (keyof HrDetails)[] = [
+    "drivingLicenceValidUpto",
+    "marriageDate",
+    "applicationDate",
+    "interviewDate",
+    "confirmationDate",
+    "lastIncrementDate",
+    "pfStartDate",
+    "epsStartDate",
+    "esiStartDate",
+];
+
+function mapBulkHrDetails(row: any): HrDetails {
+    const out: HrDetails = { ...EMPTY_HR_DETAILS };
+    Object.entries(HR_BULK_COLUMNS).forEach(([header, key]) => {
+        const raw = row[header];
+        out[key] = HR_BULK_DATE_KEYS.includes(key)
+            ? normalizeExcelDate(raw)
+            : String(raw ?? "").trim();
+    });
+    return out;
+}
+
 function mapBulkRow(row: any) {
     return {
         firstName: row["First Name"] || row["Full Name"] || "",
@@ -276,8 +346,20 @@ function mapBulkRow(row: any) {
         Teams: row["Teams"] || "",
         password: row["Password"] || "",
         role: normalizeRole(row["Role"]),
+        // ---- same optional fields as the Add User form ----
+        locationName: String(row["Location"] ?? "").trim(),
+        gender: String(row["Gender"] ?? "").trim(),
+        fatherHusbandName: String(row["Father or Husband Name"] ?? "").trim(),
+        bloodGroup: String(row["Blood Group"] ?? "").trim(),
+        emergencyContactName: String(row["Emergency Contact Name"] ?? "").trim(),
+        emergencyContactPhone: String(row["Emergency Contact Phone"] ?? "").trim(),
+        address: String(row["Address"] ?? "").trim(),
+        // HR Details (columns exist only in a Super Admin's sheet)
+        hrDetails: mapBulkHrDetails(row),
     };
 }
+
+const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
 // Required for bulk rows too — same rule as the single Add User form:
 // everything except Date of Birth and Contact Number.
@@ -294,9 +376,12 @@ const BULK_REQUIRED_FIELDS: (keyof ReturnType<typeof mapBulkRow>)[] = [
 ];
 
 export default function AddUser() {
-    // White Collar (service-based) vs Blue Collar (manpower-based): whoever
-    // is added here belongs to the mode currently selected on Home.
-    const { mode: collarMode, isBlue } = useCollarMode();
+    // One form for service-based (WHITE) and agent-based (BLUE) people. The
+    // Work Type field starts on the mode selected on Home.
+    const { mode: collarMode } = useCollarMode();
+    const [workType, setWorkType] = useState(collarMode);
+    useEffect(() => setWorkType(collarMode), [collarMode]);
+    const isAgent = workType === "BLUE";
     const [blueLocations, setBlueLocations] = useState<
         { id: string; name: string; employeeCount?: number }[]
     >([]);
@@ -307,7 +392,6 @@ export default function AddUser() {
     const [locModalSaving, setLocModalSaving] = useState(false);
     const [locModalError, setLocModalError] = useState("");
     useEffect(() => {
-        if (!isBlue) return;
         let cancelled = false;
         (async () => {
             try {
@@ -323,7 +407,7 @@ export default function AddUser() {
         return () => {
             cancelled = true;
         };
-    }, [isBlue]);
+    }, []);
     const navigate = useNavigate();
     const isMobile = useIsMobile();
     const { colors: BRAND } = useTheme();
@@ -482,6 +566,7 @@ export default function AddUser() {
     const { getRoleLabel } = useRoleLabels();
     const ALL_ROLE_OPTIONS: { value: string; label: string }[] = [
         { value: "TEAM_MEMBER", label: getRoleLabel("TEAM_MEMBER") },
+        { value: "HR", label: getRoleLabel("HR") },
         { value: "VERTICAL_HEAD", label: getRoleLabel("VERTICAL_HEAD") },
         { value: "PROCESS_LEAD", label: getRoleLabel("PROCESS_LEAD") },
         { value: "OPS_MANAGER", label: getRoleLabel("OPS_MANAGER") },
@@ -505,6 +590,7 @@ export default function AddUser() {
         PROCESS_LEAD: ["TEAM_MEMBER", "VERTICAL_HEAD"],
         OPS_MANAGER: ["TEAM_MEMBER", "VERTICAL_HEAD", "PROCESS_LEAD"],
         SUPER_ADMIN: [
+            "HR",
             "TEAM_MEMBER",
             "VERTICAL_HEAD",
             "PROCESS_LEAD",
@@ -515,11 +601,8 @@ export default function AddUser() {
     };
 
     const currentUser = getCurrentUser();
-    // HR Details: Super Admin only, and for now ONLY on the Blue Collar
-    // (manpower) form - hidden on the White Collar (service-based) form. This one
-    // flag also controls the popup and whether hrDetails is sent on save, so
-    // nothing typed in Blue mode can leak into a White Collar user.
-    const canEditHr = isBlue && HR_ALLOWED_ROLES.includes(currentUser?.role || "");
+    // HR Details: Super Admin only, optional, for both work types.
+    const canEditHr = HR_ALLOWED_ROLES.includes(currentUser?.role || "");
     const assignableForCurrentUser = ASSIGNABLE_ROLES_BY_CREATOR[currentUser?.role || ""] ?? [];
 
     // FIX: was a `useState` seeded once at mount, so if the org's custom
@@ -552,12 +635,12 @@ export default function AddUser() {
                 // anyone senior (incl. admins from the White side and Vertical
                 // Heads), so look across both worlds.
                 const res = await authFetch(
-                    `${import.meta.env.VITE_API_URL}/api/employees?collar=${isBlue ? "ALL" : "WHITE"}`,
+                    `${import.meta.env.VITE_API_URL}/api/employees?collar=${isAgent ? "ALL" : "WHITE"}`,
                     { cache: "no-store" }
                 );
                 if (!res.ok) throw new Error("Failed to load Reporting Managers");
                 const all = await res.json();
-                const managerRoles = isBlue
+                const managerRoles = isAgent
                     ? [...REPORTING_MANAGER_ROLES, "VERTICAL_HEAD"]
                     : REPORTING_MANAGER_ROLES;
                 setManagerUsers(
@@ -575,7 +658,7 @@ export default function AddUser() {
             }
         };
         fetchReportingManagers();
-    }, [isBlue]);
+    }, [isAgent]);
 
     // Final dropdown list: real managers first, then custom ones, de-duplicated
     // by email (case-insensitive) and sorted by name.
@@ -662,7 +745,11 @@ export default function AddUser() {
             return;
         }
         if (reportingManager && !EMAIL_RE.test(reportingManager)) {
-            setAddTeamError("Reporting Manager must be a valid email address.");
+            setAddTeamError(
+                reportingManager.includes("@")
+                    ? "Reporting Manager must be a valid email address."
+                    : "Please enter the manager's email address, not a name."
+            );
             return;
         }
 
@@ -843,12 +930,64 @@ export default function AddUser() {
                     });
                     return;
                 }
-                if (!isProfessionalEmail(u.email)) {
+                if (u.gender && !["Male", "Female", "Other"].includes(u.gender)) {
                     preFailedResults.push({
                         email: u.email,
                         success: false,
-                        message:
-                            "Email must be a company domain (Gmail, Yahoo, Outlook etc. are not allowed).",
+                        message: "Gender must be Male, Female or Other.",
+                    });
+                    return;
+                }
+                if (u.bloodGroup && !BLOOD_GROUPS.includes(u.bloodGroup)) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Please pick a valid blood group.",
+                    });
+                    return;
+                }
+                if (u.emergencyContactPhone && !/^\d{10}$/.test(u.emergencyContactPhone)) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Emergency contact phone must be exactly 10 digits.",
+                    });
+                    return;
+                }
+                // Location: sheet holds the NAME, the backend needs the id
+                const matchedLocation = u.locationName
+                    ? blueLocations.find(
+                          (l) => l.name.trim().toLowerCase() === u.locationName.toLowerCase()
+                      )
+                    : undefined;
+                if (u.locationName && !matchedLocation) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: `Location "${u.locationName}" not found. Add it from the Locations panel first.`,
+                    });
+                    return;
+                }
+                if (collarMode === "BLUE" && !matchedLocation) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Location is required for agent-based people.",
+                    });
+                    return;
+                }
+                if (canEditHr) {
+                    const hrMsg = validateHrDetails(u.hrDetails);
+                    if (hrMsg) {
+                        preFailedResults.push({ email: u.email, success: false, message: hrMsg });
+                        return;
+                    }
+                }
+                if (emailProblem(u.email)) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: emailProblem(u.email),
                     });
                     return;
                 }
@@ -863,7 +1002,11 @@ export default function AddUser() {
                 // Blank password in the sheet -> auto-generate one here so
                 // every row sent to the backend already satisfies policy,
                 // same as the single-user form below.
-                validUsers.push(u.password ? u : { ...u, password: generatePassword() });
+                const withPassword = u.password ? u : { ...u, password: generatePassword() };
+                validUsers.push({
+                    ...withPassword,
+                    locationId: matchedLocation?.id || null,
+                } as any);
             });
 
             let backendResults: any[] = [];
@@ -874,7 +1017,16 @@ export default function AddUser() {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
-                            users: validUsers.map((u: any) => ({ ...u, collarType: collarMode })),
+                            users: validUsers.map((u: any) => {
+                                const { locationName, hrDetails, ...rest } = u;
+                                const filled = countHrFilled(hrDetails) > 0;
+                                return {
+                                    ...rest,
+                                    collarType: collarMode,
+                                    // only sent when this user may fill it AND something is filled
+                                    ...(canEditHr && filled ? { hrDetails } : {}),
+                                };
+                            }),
                         }),
                     }
                 );
@@ -1015,20 +1167,16 @@ export default function AddUser() {
 
     const handleRegister = async () => {
         const missing = validateRequired();
-        // NEW: Blue Collar people must have a Location (it decides which
+        // Agent-based people must have a Location (it decides which
         // services they see)
-        if (missing.length > 0 || (isBlue && !blueLocationId)) {
+        if (missing.length > 0 || (isAgent && !blueLocationId)) {
             setShowFieldErrors(true);
             setError("Please fill all required fields.");
             return;
         }
 
         // NEW: emergency phone, when given, must be 10 digits
-        if (
-            isBlue &&
-            formData.emergencyContactPhone &&
-            !/^\d{10}$/.test(formData.emergencyContactPhone)
-        ) {
+        if (formData.emergencyContactPhone && !/^\d{10}$/.test(formData.emergencyContactPhone)) {
             setError("Emergency contact phone must be exactly 10 digits.");
             return;
         }
@@ -1038,10 +1186,9 @@ export default function AddUser() {
             return;
         }
 
-        if (!isProfessionalEmail(formData.email)) {
-            setError(
-                "Please enter a professional company email (e.g. abc@osoitech.com). Gmail, Yahoo, Outlook etc. are not allowed."
-            );
+        const emailMsg = emailProblem(formData.email);
+        if (emailMsg) {
+            setError(emailMsg);
             return;
         }
 
@@ -1081,8 +1228,8 @@ export default function AddUser() {
                     password: passwordToSend,
                     firstName,
                     lastName,
-                    collarType: collarMode,
-                    locationId: isBlue ? blueLocationId || null : null,
+                    collarType: workType,
+                    locationId: blueLocationId || null,
                     // only sent when this user may fill it AND something is filled
                     ...(canEditHr && hrFilledCount > 0 ? { hrDetails } : {}),
                 }),
@@ -1193,24 +1340,20 @@ export default function AddUser() {
                                     Register a new Team, Department or Role without creating a user
                                 </span>
                             </span>
-                            {isBlue && (
-                                <span className="au-tooltip-wrap">
-                                    <button
-                                        style={styles.addTeamBtnMobile}
-                                        onClick={() => setShowLocationsModal(true)}
-                                        type="button"
-                                        aria-label="Locations"
-                                    >
-                                        <i
-                                            className="ti ti-map-pin"
-                                            style={{ fontSize: fontSize.md }}
-                                        />
-                                    </button>
-                                    <span className="au-tooltip-bubble">
-                                        Add or remove locations
-                                    </span>
-                                </span>
-                            )}
+                            <span className="au-tooltip-wrap">
+                                <button
+                                    style={styles.addTeamBtnMobile}
+                                    onClick={() => setShowLocationsModal(true)}
+                                    type="button"
+                                    aria-label="Locations"
+                                >
+                                    <i
+                                        className="ti ti-map-pin"
+                                        style={{ fontSize: fontSize.md }}
+                                    />
+                                </button>
+                                <span className="au-tooltip-bubble">Add or remove locations</span>
+                            </span>
                             <span className="au-tooltip-wrap">
                                 <button
                                     style={styles.templateBtnMobile}
@@ -1271,24 +1414,22 @@ export default function AddUser() {
                                             a user
                                         </span>
                                     </span>
-                                    {isBlue && (
-                                        <span className="au-tooltip-wrap">
-                                            <button
-                                                style={styles.addTeamBtn}
-                                                onClick={() => setShowLocationsModal(true)}
-                                                type="button"
-                                            >
-                                                <i
-                                                    className="ti ti-map-pin"
-                                                    style={{ fontSize: fontSize.md }}
-                                                />
-                                                Locations
-                                            </button>
-                                            <span className="au-tooltip-bubble">
-                                                Add or remove the places your people work at
-                                            </span>
+                                    <span className="au-tooltip-wrap">
+                                        <button
+                                            style={styles.addTeamBtn}
+                                            onClick={() => setShowLocationsModal(true)}
+                                            type="button"
+                                        >
+                                            <i
+                                                className="ti ti-map-pin"
+                                                style={{ fontSize: fontSize.md }}
+                                            />
+                                            Locations
+                                        </button>
+                                        <span className="au-tooltip-bubble">
+                                            Add or remove the places your people work at
                                         </span>
-                                    )}
+                                    </span>
                                     <span className="au-tooltip-wrap">
                                         <button
                                             style={styles.templateBtn}
@@ -1401,7 +1542,7 @@ export default function AddUser() {
                                     </div>
                                     <div>
                                         <label style={labelStyle("designation")}>
-                                            {isBlue
+                                            {isAgent
                                                 ? "Role / Designation * (e.g. Office Boy)"
                                                 : "Designation *"}
                                         </label>
@@ -1485,6 +1626,26 @@ export default function AddUser() {
                             <div style={styles.sectionBody}>
                                 <div style={isMobile ? styles.gridMobile : styles.grid}>
                                     <div>
+                                        <label style={{ ...styles.label, ...styles.labelRequired }}>
+                                            Work Type *
+                                        </label>
+                                        <select
+                                            style={styles.input}
+                                            value={workType}
+                                            onChange={(e) => {
+                                                setWorkType(e.target.value as typeof workType);
+                                                // the manager list differs per work type
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    reportingManager: "",
+                                                }));
+                                            }}
+                                        >
+                                            <option value="WHITE">Service based</option>
+                                            <option value="BLUE">Agent based</option>
+                                        </select>
+                                    </div>
+                                    <div>
                                         <label style={labelStyle("role")}>Role *</label>
                                         <select
                                             style={inputStyle("role")}
@@ -1516,7 +1677,7 @@ export default function AddUser() {
                                             label now makes that expectation explicit instead
                                             of implying a free-text name is fine. */}
                                         <label style={labelStyle("reportingManager")}>
-                                            Reporting Manager Email
+                                            Reporting Manager
                                             {formData.role === "SUPER_ADMIN" ? "" : " *"}
                                         </label>
                                         <select
@@ -1561,10 +1722,9 @@ export default function AddUser() {
                                             styles={styles}
                                             placeholder="manager@yourcompany.com"
                                             onAdd={async (val) => {
-                                                if (!isProfessionalEmail(val)) {
-                                                    alert(
-                                                        "Please enter a valid company email address (Gmail, Yahoo, Outlook etc. are not allowed)."
-                                                    );
+                                                const problem = emailProblem(val);
+                                                if (problem) {
+                                                    alert(problem);
                                                     return;
                                                 }
                                                 setCustomManagers((prev) =>
@@ -1623,51 +1783,52 @@ export default function AddUser() {
                                             }}
                                         />
                                     </div>
-                                    {isBlue && (
-                                        <div>
-                                            <label
-                                                style={{ ...styles.label, ...styles.labelRequired }}
-                                            >
-                                                Location (where they work) *
-                                            </label>
-                                            <select
+                                    <div>
+                                        <label
+                                            style={{
+                                                ...styles.label,
+                                                ...(isAgent ? styles.labelRequired : {}),
+                                            }}
+                                        >
+                                            Location (where they work){isAgent ? " *" : ""}
+                                        </label>
+                                        <select
+                                            style={{
+                                                ...styles.input,
+                                                ...(showFieldErrors && isAgent && !blueLocationId
+                                                    ? {
+                                                          border: "1px solid #dc2626",
+                                                          background: "#fff5f5",
+                                                      }
+                                                    : {}),
+                                            }}
+                                            value={blueLocationId}
+                                            onChange={(e) => setBlueLocationId(e.target.value)}
+                                        >
+                                            <option value="">Select Location</option>
+                                            {blueLocations.map((l) => (
+                                                <option key={l.id} value={l.id}>
+                                                    {l.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <InlineAddOption
+                                            styles={styles}
+                                            placeholder="e.g. Gurugram Warehouse"
+                                            onAdd={addBlueLocation}
+                                        />
+                                        {blueLocations.length === 0 && (
+                                            <div
                                                 style={{
-                                                    ...styles.input,
-                                                    ...(showFieldErrors && !blueLocationId
-                                                        ? {
-                                                              border: "1px solid #dc2626",
-                                                              background: "#fff5f5",
-                                                          }
-                                                        : {}),
+                                                    fontSize: 11,
+                                                    color: "#6B7280",
+                                                    marginTop: 4,
                                                 }}
-                                                value={blueLocationId}
-                                                onChange={(e) => setBlueLocationId(e.target.value)}
                                             >
-                                                <option value="">Select Location</option>
-                                                {blueLocations.map((l) => (
-                                                    <option key={l.id} value={l.id}>
-                                                        {l.name}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <InlineAddOption
-                                                styles={styles}
-                                                placeholder="e.g. Gurugram Warehouse"
-                                                onAdd={addBlueLocation}
-                                            />
-                                            {blueLocations.length === 0 && (
-                                                <div
-                                                    style={{
-                                                        fontSize: 11,
-                                                        color: "#6B7280",
-                                                        marginTop: 4,
-                                                    }}
-                                                >
-                                                    No locations yet — use the + button to add one.
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+                                                No locations yet — use the + button to add one.
+                                            </div>
+                                        )}
+                                    </div>
                                     <div>
                                         <label style={labelStyle("dob")}>Date of Birth</label>
                                         <input
@@ -1697,136 +1858,132 @@ export default function AddUser() {
                                             }
                                         />
                                     </div>
-                                    {isBlue && (
-                                        <>
-                                            <div>
-                                                <label style={styles.label}>Gender</label>
-                                                <select
-                                                    style={styles.input}
-                                                    value={formData.gender}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            gender: e.target.value,
-                                                        })
-                                                    }
-                                                >
-                                                    <option value="">Select Gender</option>
-                                                    <option value="Male">Male</option>
-                                                    <option value="Female">Female</option>
-                                                    <option value="Other">Other</option>
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>
-                                                    Father / Husband Name
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    style={styles.input}
-                                                    maxLength={100}
-                                                    value={formData.fatherHusbandName}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            fatherHusbandName: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="e.g. Ramesh Kumar"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>Blood Group</label>
-                                                <select
-                                                    style={styles.input}
-                                                    value={formData.bloodGroup}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            bloodGroup: e.target.value,
-                                                        })
-                                                    }
-                                                >
-                                                    <option value="">Select Blood Group</option>
-                                                    {[
-                                                        "A+",
-                                                        "A-",
-                                                        "B+",
-                                                        "B-",
-                                                        "AB+",
-                                                        "AB-",
-                                                        "O+",
-                                                        "O-",
-                                                    ].map((g) => (
-                                                        <option key={g} value={g}>
-                                                            {g}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>
-                                                    Emergency Contact Person
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    style={styles.input}
-                                                    maxLength={100}
-                                                    value={formData.emergencyContactName}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            emergencyContactName: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="e.g. Sunita Devi"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label style={styles.label}>
-                                                    Emergency Contact Phone
-                                                </label>
-                                                <input
-                                                    type="tel"
-                                                    inputMode="numeric"
-                                                    style={styles.input}
-                                                    maxLength={10}
-                                                    value={formData.emergencyContactPhone}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            emergencyContactPhone:
-                                                                e.target.value.replace(/\D/g, ""),
-                                                        })
-                                                    }
-                                                    placeholder="e.g. 9876543210"
-                                                />
-                                            </div>
-                                            <div
-                                                style={
-                                                    isMobile ? undefined : { gridColumn: "1 / -1" }
+                                    <>
+                                        <div>
+                                            <label style={styles.label}>Gender</label>
+                                            <select
+                                                style={styles.input}
+                                                value={formData.gender}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        gender: e.target.value,
+                                                    })
                                                 }
                                             >
-                                                <label style={styles.label}>Address</label>
-                                                <textarea
-                                                    style={{
-                                                        ...styles.input,
-                                                        minHeight: 70,
-                                                        resize: "vertical",
-                                                    }}
-                                                    maxLength={300}
-                                                    value={formData.address}
-                                                    onChange={(e) =>
-                                                        setFormData({
-                                                            ...formData,
-                                                            address: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="House / street, area, city, PIN"
-                                                />
-                                            </div>
-                                        </>
-                                    )}
+                                                <option value="">Select Gender</option>
+                                                <option value="Male">Male</option>
+                                                <option value="Female">Female</option>
+                                                <option value="Other">Other</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>
+                                                Father / Husband Name
+                                            </label>
+                                            <input
+                                                type="text"
+                                                style={styles.input}
+                                                maxLength={100}
+                                                value={formData.fatherHusbandName}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        fatherHusbandName: e.target.value,
+                                                    })
+                                                }
+                                                placeholder="e.g. Ramesh Kumar"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>Blood Group</label>
+                                            <select
+                                                style={styles.input}
+                                                value={formData.bloodGroup}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        bloodGroup: e.target.value,
+                                                    })
+                                                }
+                                            >
+                                                <option value="">Select Blood Group</option>
+                                                {[
+                                                    "A+",
+                                                    "A-",
+                                                    "B+",
+                                                    "B-",
+                                                    "AB+",
+                                                    "AB-",
+                                                    "O+",
+                                                    "O-",
+                                                ].map((g) => (
+                                                    <option key={g} value={g}>
+                                                        {g}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>
+                                                Emergency Contact Person
+                                            </label>
+                                            <input
+                                                type="text"
+                                                style={styles.input}
+                                                maxLength={100}
+                                                value={formData.emergencyContactName}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        emergencyContactName: e.target.value,
+                                                    })
+                                                }
+                                                placeholder="e.g. Sunita Devi"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label style={styles.label}>
+                                                Emergency Contact Phone
+                                            </label>
+                                            <input
+                                                type="tel"
+                                                inputMode="numeric"
+                                                style={styles.input}
+                                                maxLength={10}
+                                                value={formData.emergencyContactPhone}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        emergencyContactPhone:
+                                                            e.target.value.replace(/\D/g, ""),
+                                                    })
+                                                }
+                                                placeholder="e.g. 9876543210"
+                                            />
+                                        </div>
+                                        <div
+                                            style={isMobile ? undefined : { gridColumn: "1 / -1" }}
+                                        >
+                                            <label style={styles.label}>Address</label>
+                                            <textarea
+                                                style={{
+                                                    ...styles.input,
+                                                    minHeight: 70,
+                                                    resize: "vertical",
+                                                }}
+                                                maxLength={300}
+                                                value={formData.address}
+                                                onChange={(e) =>
+                                                    setFormData({
+                                                        ...formData,
+                                                        address: e.target.value,
+                                                    })
+                                                }
+                                                placeholder="House / street, area, city, PIN"
+                                            />
+                                        </div>
+                                    </>
                                 </div>
                             </div>
 
@@ -2038,10 +2195,13 @@ export default function AddUser() {
                                 <p style={styles.bulkInfoText}>
                                     Full Name, Email (company domain only), Employee ID,
                                     Designation, Department, Date of Joining, Reporting Manager,
-                                    Teams, Role. Contact Number and Date of Birth are optional. If
-                                    Password is filled in, it must be{" "}
-                                    {PASSWORD_REQUIREMENT_TEXT.toLowerCase()}; leave it blank to
-                                    auto-generate one.
+                                    Teams, Role. Contact Number, Date of Birth, Location, Gender,
+                                    Father or Husband Name, Blood Group, Emergency Contact and
+                                    Address are optional
+                                    {canEditHr ? " (and so are all the HR Details columns)" : ""}.
+                                    Location is required for agent-based people. If Password is
+                                    filled in, it must be {PASSWORD_REQUIREMENT_TEXT.toLowerCase()};
+                                    leave it blank to auto-generate one.
                                 </p>
                             </div>
 
@@ -2130,6 +2290,11 @@ export default function AddUser() {
                                                     </span>
                                                 </div>
                                                 <p style={styles.resultMessage}>{r.message}</p>
+                                                {r.hrDetailsError && (
+                                                    <p style={styles.resultMessage}>
+                                                        HR details not saved: {r.hrDetailsError}
+                                                    </p>
+                                                )}
                                             </div>
                                         ))}
                                     </div>
@@ -2240,7 +2405,7 @@ export default function AddUser() {
                     </div>
                 )}
 
-                {isBlue && showLocationsModal && (
+                {showLocationsModal && (
                     <div style={styles.overlay}>
                         <div style={styles.addTeamModal} onClick={(e) => e.stopPropagation()}>
                             <div style={styles.bulkModalHeader}>

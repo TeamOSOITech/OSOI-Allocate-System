@@ -75,7 +75,7 @@ const {
 // src/utils/parseSpreadsheet.js for why.
 const { parseSpreadsheetRows } = require("../../utils/parseSpreadsheet");
 const ExcelJS = require("exceljs");
-const { isIsoDate } = require("../../utils/orgGuards");
+const { isIsoDate, findBlueCollarEmployees } = require("../../utils/orgGuards");
 const { hasPermission } = require("../../config/permissions");
 const { getTeamScope } = require("../../utils/teamScope");
 // NEW: Excel dropdown validation for the bulk-upload template (same helpers
@@ -2284,6 +2284,19 @@ async function allocateServiceCase(req, res) {
           .json({ success: false, message: "Employee not found" });
       }
 
+      // Agent-based (Blue Collar) people never get service cases.
+      const blueIds = await findBlueCollarEmployees(
+        [employeeId],
+        req.user.organizationId,
+      );
+      if (blueIds.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "This employee is agent-based (Blue Collar) - cases can't be allocated to them.",
+        });
+      }
+
       // NEW: nobody on leave / absent today can be given a case.
       const unavailable = await getUnavailableEmployeeIds(
         req.user.organizationId,
@@ -2582,6 +2595,14 @@ async function autoAllocateServiceCases(req, res) {
         success: false,
         message: "No employees found to allocate to.",
       });
+    }
+
+    // Agent-based (Blue Collar) people are never part of case allocation.
+    {
+      const blue = new Set(
+        await findBlueCollarEmployees(employeeIds, req.user.organizationId),
+      );
+      if (blue.size) employeeIds = employeeIds.filter((id) => !blue.has(id));
     }
 
     // NEW: drop anyone on leave / absent for this date (server-side, so a
@@ -3493,6 +3514,17 @@ async function updateServiceCaseNumber(req, res) {
 async function updateServiceCaseClient(req, res) {
   try {
     const { id } = req.params;
+
+    // Changing the Client / Subclient of an existing case is limited to
+    // SUPER_ADMIN and OPS_MANAGER. Employees only ever FILL a missing client
+    // (PATCH /:id/client-fill, add-only) while submitting.
+    if (!["SUPER_ADMIN", "OPS_MANAGER"].includes(req.user.role)) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Only a Super Admin or Ops Manager can edit a case's client / subclient.",
+      });
+    }
 
     // NEW: product_id is selected too, for the client-service mapping check.
     const { data: existing, error: existingError } = await supabase

@@ -12,6 +12,8 @@
 
 // Roles that may see / fill the HR details section. Change here if HR gets
 // its own role later. Keep in sync with HR_ALLOWED_ROLES in adduser.tsx.
+const { encryptIds } = require("../../utils/fieldCrypto");
+
 const HR_ALLOWED_ROLES = ["SUPER_ADMIN"];
 
 const canEditHrDetails = (role) => HR_ALLOWED_ROLES.includes(role);
@@ -102,6 +104,19 @@ const HR_FIELDS = {
     column: "marriage_date",
     label: "Marriage Date",
     type: "date",
+  },
+  physicallyHandicapped: {
+    column: "physically_handicapped",
+    label: "Physically Handicapped",
+    type: "text",
+    max: 10,
+    oneOf: ["Yes", "No"],
+  },
+  nationality: {
+    column: "nationality",
+    label: "Nationality",
+    type: "text",
+    max: 60,
   },
   grade: { column: "grade", label: "Grade", type: "text", max: 30 },
   level: { column: "level", label: "Level", type: "text", max: 30 },
@@ -220,10 +235,12 @@ async function saveHrDetails({
     return { saved: false, error: null };
   }
   try {
+    // throws if DATA_ENCRYPTION_KEY is missing: never store IDs in plain text
+    const stored = encryptIds(clean, organizationId, authUserId);
     const { error } = await supabaseAdmin.from("employee_hr_details").insert({
       auth_user_id: authUserId,
       organization_id: organizationId,
-      ...clean,
+      ...stored,
     });
     if (error) throw error;
     return { saved: true, error: null };

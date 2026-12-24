@@ -42,6 +42,7 @@ const DEFAULT_ROLE_LABELS = {
   PROCESS_LEAD: "Process Lead",
   VERTICAL_HEAD: "Vertical Head",
   TEAM_MEMBER: "Team Member",
+  HR: "HR",
 };
 
 // Every role in DEFAULT_ROLE_LABELS EXCEPT SUPER_ADMIN — the only roles a

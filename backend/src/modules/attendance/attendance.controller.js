@@ -10,8 +10,11 @@
 // attendance.service.js. Every query is scoped to req.user.organizationId —
 // same tenant pattern as every other module in this codebase.
 
+const { hasPermission } = require("../../config/permissions");
 const { sendError } = require("../../utils/response");
 const attendanceService = require("./attendance.service");
+const punchesService = require("./punches.service");
+const myAttendanceService = require("./myattendance.service");
 const {
   allEmployeesInOrg,
   findEmployeesGoneBy,
@@ -39,7 +42,15 @@ async function listAttendance(req, res) {
       date,
     );
 
-    res.json({ success: true, data: data.map(attendanceService.mapRow) });
+    // SECURITY: only people who allocate work may see others' attendance
+    const canViewOthers =
+      hasPermission(req.user.role, "tasks.allocate.team") ||
+      hasPermission(req.user.role, "tasks.allocate.org");
+    const rows = canViewOthers
+      ? data
+      : data.filter((r) => r.employee_id === req.user.userId);
+
+    res.json({ success: true, data: rows.map(attendanceService.mapRow) });
   } catch (err) {
     sendError(res, err, 400);
   }
@@ -171,4 +182,127 @@ async function bulkMarkAttendance(req, res) {
   }
 }
 
-module.exports = { listAttendance, bulkMarkAttendance };
+// ------------------------------------------------------------
+// GET /api/attendance/live?date=YYYY-MM-DD   (date defaults to today)
+// Punches from the biometric machine, summarised per employee.
+// ------------------------------------------------------------
+async function liveAttendance(req, res) {
+  try {
+    const date = req.query.date || todayYmdInAppTz();
+    if (!isIsoDate(date)) {
+      return res
+        .status(400)
+        .json({ success: false, message: "date must be YYYY-MM-DD" });
+    }
+    const { rows, unmatchedUserIds } = await punchesService.getLiveSummary(
+      req.user.organizationId,
+      date,
+    );
+    res.json({ success: true, date, data: rows, unmatchedUserIds });
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/devices
+// ------------------------------------------------------------
+async function listDevices(req, res) {
+  try {
+    const data = await punchesService.listDevices(req.user.organizationId);
+    res.json({
+      success: true,
+      data: data.map((d) => ({
+        id: d.id,
+        serialNumber: d.serial_number,
+        name: d.name,
+        lastSeenAt: d.last_seen_at,
+        lastPunchAt: d.last_punch_at,
+      })),
+    });
+  } catch (err) {
+    sendError(res, err, 400);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/me?from=YYYY-MM-DD&to=YYYY-MM-DD
+// The caller's OWN daily log (punches, effective / break / gross hours,
+// arrival, status). Always scoped to req.user — there is no way to pass
+// another employee's id.
+// ------------------------------------------------------------
+async function myAttendance(req, res) {
+  try {
+    const { from, to } = req.query;
+    const data = await myAttendanceService.getMyLog(
+      req.user.organizationId,
+      req.user.userId,
+      from,
+      to,
+    );
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/me/stats?period=last_week|last_month|custom&from=&to=
+// "Attendance Stats" card: avg hrs/day + on-time % for Me and My Team
+// (people whose Reporting Manager is the caller).
+// ------------------------------------------------------------
+async function myAttendanceStats(req, res) {
+  try {
+    const data = await myAttendanceService.getStats(
+      req.user.organizationId,
+      req.user.userId,
+      req.query.period,
+      req.query.from,
+      req.query.to,
+    );
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+// ------------------------------------------------------------
+// GET /api/attendance/settings   (any logged-in user)
+// PATCH /api/attendance/settings (Global Admin only)
+// body: { shiftStart:"09:30", shiftEnd:"18:30", breakMinutes:60,
+//         graceMinutes:15, weeklyOffDays:[0,6] }
+// ------------------------------------------------------------
+async function getAttendanceSettings(req, res) {
+  try {
+    const cfg = await myAttendanceService.getOrgConfig(req.user.organizationId);
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, data: myAttendanceService.publicConfig(cfg) });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+async function updateAttendanceSettings(req, res) {
+  try {
+    const data = await myAttendanceService.saveOrgConfig(
+      req.user.organizationId,
+      req.body,
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    sendError(res, err, err.status || 500);
+  }
+}
+
+module.exports = {
+  getAttendanceSettings,
+  updateAttendanceSettings,
+  myAttendance,
+  myAttendanceStats,
+  listAttendance,
+  bulkMarkAttendance,
+  liveAttendance,
+  listDevices,
+};

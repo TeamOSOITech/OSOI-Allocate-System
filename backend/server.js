@@ -32,6 +32,19 @@ app.use(compression());
 app.use(cookieParser());
 
 // ========================
+// 🖐️ eSSL / ZKTeco biometric machines (ADMS push)
+// ========================
+// The machine is not a browser (no cookies / CSRF token / JSON), so this is
+// mounted BEFORE the JSON parser, rate limiters and CSRF check. It protects
+// itself: only machines registered in attendance_devices are accepted.
+// See src/modules/attendance/iclock.routes.js.
+app.use(
+  "/iclock",
+  express.text({ type: () => true, limit: "2mb" }),
+  require("./src/modules/attendance/iclock.routes"),
+);
+
+// ========================
 // 🧠 Body parser
 // ========================
 // IMPORTANT: the Razorpay webhook needs the RAW request body to verify
@@ -241,6 +254,13 @@ app.use(
   loadRoute("roleLabels", "./src/modules/roleLabels/roleLabels.routes"),
 );
 app.use(
+  "/api/employee-personal",
+  loadRoute(
+    "employeePersonal",
+    "./src/modules/employeeDocuments/employeeDocuments.routes",
+  ),
+);
+app.use(
   "/api/employees",
   loadRoute("employees", "./src/modules/employees/employees.routes"),
 );
@@ -269,6 +289,11 @@ app.use(
 // NEW: Leave Periods (from date -> to date) — an employee marked on
 // leave for a date range shows as Leave by default inside it, no daily
 // marking needed. Merged into attendance by attendance.service.js.
+// Leave balances, apply / approve, and the Super Admin's credit policy.
+app.use(
+  "/api/leaves",
+  loadRoute("leaves", "./src/modules/leaves/leaves.routes"),
+);
 app.use(
   "/api/employee-leaves",
   loadRoute(
@@ -316,6 +341,13 @@ app.use(
 app.use(
   "/api/holidays",
   loadRoute("holidays", "./src/modules/holidays/holidays.routes"),
+);
+app.use(
+  "/api/announcements",
+  loadRoute(
+    "announcements",
+    "./src/modules/announcements/announcements.routes",
+  ),
 );
 // NEW: Blue Collar (manpower-based) mode — locations, role->services Excel
 // upload, team view and the employee tick-and-submit flow.

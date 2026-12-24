@@ -15,7 +15,10 @@
 // against (or see) another company's daily_work batch.
 
 const supabase = require("../../config/supabaseClient");
-const { findEmployeesGoneBy } = require("../../utils/orgGuards");
+const {
+  findEmployeesGoneBy,
+  findBlueCollarEmployees,
+} = require("../../utils/orgGuards");
 
 // ------------------------------------------------------------
 // Shared helper: load a daily_work row, but ONLY if it belongs to the
@@ -222,7 +225,17 @@ async function fetchPresentEmployees(orgId, workDate) {
       workDate,
     ),
   );
-  return gone.size ? rows.filter((r) => !gone.has(r.employee_id)) : rows;
+  // Agent-based (Blue Collar) people also have attendance rows, but they are
+  // not part of service-based allocation.
+  const blue = new Set(
+    await findBlueCollarEmployees(
+      rows.map((r) => r.employee_id),
+      orgId,
+    ),
+  );
+  return rows.filter(
+    (r) => !gone.has(r.employee_id) && !blue.has(r.employee_id),
+  );
 }
 
 async function fetchPastBatchIds(orgId, productId, beforeWorkDate) {

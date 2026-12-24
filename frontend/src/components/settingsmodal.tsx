@@ -4,6 +4,7 @@
 //   Appearance  — theme color (every user)
 //   Logo        — change the organization logo (Super Admin only)
 //   Work rules  — "Case number required" switch (Super Admin / managers only)
+//                 + "Attendance timings" card (Global Admin only)
 //   Create tenant — platform owner's Super Admin only: new organization with
 //                   email + password and a plan (Free = up to 5 users, ...)
 
@@ -18,6 +19,7 @@ import { fontFamily } from "../styles/theme";
 import { useCollarMode } from "../context/collarmode";
 import CollarToggle, { COLLAR_LABELS } from "./collartoggle";
 import TwoFactorSetup from "./mfasetupcard";
+import AttendanceSettingsCard from "./attendancesettingscard";
 import { authFetch } from "../utils/authFetch";
 import { getCurrentUser } from "../utils/auth";
 
@@ -34,6 +36,7 @@ const TENANT_ROLE_OPTIONS: { value: string; label: string }[] = [
     { value: "PROCESS_LEAD", label: "Process Lead" },
     { value: "VERTICAL_HEAD", label: "Vertical Head" },
     { value: "TEAM_MEMBER", label: "Team Member" },
+    { value: "HR", label: "HR" },
 ];
 
 type TenantRow = {
@@ -1295,6 +1298,11 @@ export default function SettingsModal({
                                     <p style={{ color: "#DC2626", fontSize: 13, marginTop: 12 }}>
                                         {error}
                                     </p>
+                                )}
+                                {/* Shift / break / weekly-off for the Attendance page —
+                                    Global Admin only (server enforces it too). */}
+                                {getCurrentUser()?.role === "SUPER_ADMIN" && (
+                                    <AttendanceSettingsCard color={BRAND.blue} />
                                 )}
                             </>
                         )}

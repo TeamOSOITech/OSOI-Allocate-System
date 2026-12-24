@@ -5,6 +5,7 @@
 //   < Audit Manager < Global Admin (SUPER_ADMIN)
 export const REPORTING_ROLE_ORDER = [
     "TEAM_MEMBER",
+    "HR",
     "VERTICAL_HEAD",
     "PROCESS_LEAD",
     "OPS_MANAGER",

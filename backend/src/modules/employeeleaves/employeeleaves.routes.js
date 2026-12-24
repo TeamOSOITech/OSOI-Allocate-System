@@ -9,6 +9,7 @@ const { authenticate } = require("../../middlewares/auth");
 const { requireAnyPermission } = require("../../middlewares/rbac");
 const {
   listLeaves,
+  whosOnLeave,
   createLeaves,
   deleteLeave,
 } = require("./employeeleaves.controller");
@@ -20,6 +21,9 @@ const allocPerm = requireAnyPermission(
 
 router.use(authenticate);
 
+// Home page "Who is on leave" - any logged-in user; the controller only
+// returns the people that user is allowed to see.
+router.get("/whos-on-leave", whosOnLeave);
 router.get("/", allocPerm, listLeaves);
 router.post("/", allocPerm, createLeaves);
 router.delete("/:id", allocPerm, deleteLeave);

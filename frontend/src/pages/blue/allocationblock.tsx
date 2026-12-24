@@ -43,115 +43,107 @@ const pill = (bg: string, fg: string): CSSProperties => ({
 function DayRow({
     ymd,
     mode,
-    first,
     services,
     done,
 }: {
     ymd: string;
-    mode: "today" | "upcoming" | "past";
-    first: boolean;
+    mode: "upcoming" | "past";
     services: string[];
     done: string[];
 }) {
+    const [open, setOpen] = useState(false);
     const d = dayParts(ymd);
-    const isToday = mode === "today";
-    const allDone = done.length === services.length;
+    const n = services.filter((x) => done.includes(x)).length;
+    const status =
+        mode === "upcoming"
+            ? { style: pill("#EEF2FF", "#3730A3"), icon: "ti-clock", text: "Upcoming" }
+            : n === 0
+              ? { style: pill("#FEE2E2", "#B91C1C"), icon: "ti-circle-x", text: "Missed" }
+              : n === services.length
+                ? {
+                      style: pill("#DCFCE7", "#166534"),
+                      icon: "ti-circle-check",
+                      text: `${n} / ${services.length} done`,
+                  }
+                : {
+                      style: pill("#FEF3C7", "#92400E"),
+                      icon: "ti-alert-circle",
+                      text: `${n} / ${services.length} done`,
+                  };
     return (
-        <div
-            style={{
-                display: "flex",
-                gap: 12,
-                padding: "10px 0",
-                borderTop: first ? "none" : "1px solid #F1F2F6",
-                alignItems: "flex-start",
-            }}
-        >
-            <div
+        <div style={{ border: "1px solid #EEF0F8", borderRadius: 12, marginTop: 6 }}>
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((o) => !o)}
                 style={{
-                    flex: "0 0 44px",
-                    width: 44,
-                    padding: "5px 0",
-                    borderRadius: 10,
-                    textAlign: "center",
-                    background: isToday ? "#DCFCE7" : "#EEF2FF",
-                    color: isToday ? "#166534" : "#3730A3",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
+                    width: "100%",
+                    padding: 6,
+                    border: "none",
+                    background: "transparent",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    fontFamily: "inherit",
                 }}
             >
-                <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.1 }}>{d.day}</div>
-                <div style={{ fontSize: 10, fontWeight: 700 }}>{d.month}</div>
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
+                <span
+                    style={{
+                        flex: "0 0 64px",
+                        padding: "4px 0",
+                        borderRadius: 10,
+                        textAlign: "center",
+                        background: "#EEF2FF",
+                        color: "#3730A3",
+                    }}
+                >
+                    <span style={{ display: "block", fontSize: 12, fontWeight: 800 }}>
+                        {d.day} {d.month}
+                    </span>
+                    <span style={{ display: "block", fontSize: 10, fontWeight: 600 }}>
+                        {d.weekday}
+                    </span>
+                </span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "#3D4459" }}>
+                    {services.join("  •  ")}
+                </span>
+                <span style={status.style}>
+                    <i className={`ti ${status.icon}`} aria-hidden="true" />
+                    {status.text}
+                </span>
+                <i
+                    className={`ti ${open ? "ti-chevron-up" : "ti-chevron-down"}`}
+                    aria-hidden="true"
+                    style={{ color: "#767F92" }}
+                />
+            </button>
+            {open && (
                 <div
                     style={{
                         display: "flex",
-                        alignItems: "center",
-                        gap: 8,
+                        gap: 6,
                         flexWrap: "wrap",
-                        minHeight: 24,
-                        fontSize: 11.5,
-                        color: "#767F92",
-                        marginBottom: 4,
+                        padding: "0 10px 10px 82px",
                     }}
                 >
-                    <span style={{ fontWeight: 700, color: "#3D4459" }}>
-                        {isToday ? "Today" : d.weekday}
-                    </span>
-                    <span>
-                        · {services.length} {services.length === 1 ? "service" : "services"}
-                    </span>
-                    {mode !== "upcoming" && (
-                        <span
-                            style={pill(
-                                allDone ? "#DCFCE7" : "#FEF3C7",
-                                allDone ? "#166534" : "#92400E"
+                    {services.map((sv) => (
+                        <span key={sv} style={pill("#F3F4F8", "#374151")}>
+                            {mode === "past" && (
+                                <i
+                                    className={`ti ${done.includes(sv) ? "ti-check" : "ti-x"}`}
+                                    aria-hidden="true"
+                                />
                             )}
-                        >
-                            {done.length}/{services.length} done
+                            {sv}
                         </span>
-                    )}
+                    ))}
                 </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {services.map((sv) => {
-                        const ok = done.includes(sv);
-                        const style =
-                            mode === "upcoming"
-                                ? pill("#F3F4F8", "#374151")
-                                : ok
-                                  ? pill("#DCFCE7", "#166534")
-                                  : mode === "today"
-                                    ? pill("#EEF2FF", "#3730A3")
-                                    : pill("#FEE2E2", "#B91C1C");
-                        const icon =
-                            mode === "upcoming"
-                                ? null
-                                : ok
-                                  ? "ti-circle-check"
-                                  : mode === "today"
-                                    ? "ti-clock"
-                                    : "ti-x";
-                        return (
-                            <span key={sv} style={style}>
-                                {icon && <i className={`ti ${icon}`} aria-hidden="true" />}
-                                {sv}
-                            </span>
-                        );
-                    })}
-                </div>
-            </div>
+            )}
         </div>
     );
 }
-
-const caption: CSSProperties = {
-    fontSize: 10.5,
-    fontWeight: 700,
-    color: "#9099AC",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-    margin: "12px 0 0",
-    paddingTop: 10,
-    borderTop: "1px solid #F1F2F6",
-};
 
 type MyServices = {
     role: string;
@@ -489,6 +481,7 @@ export default function BlueAllocationBlock({ employeeId }: { employeeId?: strin
     const [tick, setTick] = useState(0);
     const [showSubmit, setShowSubmit] = useState(false);
     const [toast, setToast] = useState("");
+    const [range, setRange] = useState(30);
     const isOwn = !employeeId;
 
     useEffect(() => {
@@ -522,7 +515,21 @@ export default function BlueAllocationBlock({ employeeId }: { employeeId?: strin
     const upcoming = days
         .filter((d) => d.workDate > today)
         .sort((a, b) => a.workDate.localeCompare(b.workDate));
-    const recent = days.filter((d) => d.workDate < today).slice(0, 7);
+    const from = new Date(`${today || "1970-01-01"}T00:00:00Z`);
+    from.setUTCDate(from.getUTCDate() - range);
+    const recent = days
+        .filter((d) => d.workDate < today && d.workDate >= from.toISOString().slice(0, 10))
+        .sort((a, b) => b.workDate.localeCompare(a.workDate));
+    const doneToday = todays ? todays.services.filter((x) => todays.done.includes(x)).length : 0;
+    const now = today ? dayParts(today) : null;
+    const section: CSSProperties = {
+        fontSize: 13,
+        fontWeight: 700,
+        color: "#17181C",
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+    };
 
     return (
         <div
@@ -631,61 +638,138 @@ export default function BlueAllocationBlock({ employeeId }: { employeeId?: strin
                 </div>
             )}
 
-            {todays && (
-                <div style={{ marginTop: 8 }}>
-                    <DayRow
-                        ymd={todays.workDate}
-                        mode="today"
-                        first
-                        services={todays.services}
-                        done={todays.done}
+            {todays && now && (
+                <div
+                    style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 18,
+                        alignItems: "center",
+                        marginTop: 14,
+                        padding: "12px 18px",
+                        borderRadius: 14,
+                        background: "linear-gradient(135deg,#EEF2FF,#E0E7FF)",
+                    }}
+                >
+                    <div style={{ flex: "0 0 110px", color: "#1E1B4B" }}>
+                        <div style={{ fontSize: 12, fontWeight: 700 }}>Today</div>
+                        <div style={{ fontSize: 18, fontWeight: 800 }}>
+                            {now.day} {now.month}
+                        </div>
+                        <div style={{ fontSize: 11 }}>{now.weekday}</div>
+                    </div>
+                    <div style={{ flex: "1 1 180px" }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: "#17181C" }}>
+                            {doneToday} / {todays.services.length} Completed
+                        </div>
+                        <div
+                            style={{
+                                height: 8,
+                                borderRadius: 999,
+                                background: "#C7D2FE",
+                                marginTop: 8,
+                                overflow: "hidden",
+                            }}
+                        >
+                            <div
+                                style={{
+                                    height: "100%",
+                                    width: `${(doneToday / (todays.services.length || 1)) * 100}%`,
+                                    background: "#4F46E5",
+                                }}
+                            />
+                        </div>
+                    </div>
+                    <div style={{ flex: "2 1 220px" }}>
+                        <div
+                            style={{
+                                fontSize: 12,
+                                fontWeight: 600,
+                                color: "#3D4459",
+                                marginBottom: 6,
+                            }}
+                        >
+                            Your Duties
+                        </div>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            {todays.services.map((sv) => (
+                                <span key={sv} style={pill("#fff", "#374151")}>
+                                    <i
+                                        className={`ti ${todays.done.includes(sv) ? "ti-circle-check" : "ti-circle"}`}
+                                        aria-hidden="true"
+                                        style={{
+                                            color: todays.done.includes(sv) ? "#16A34A" : "#4F46E5",
+                                        }}
+                                    />
+                                    {sv}
+                                </span>
+                            ))}
+                        </div>
+                    </div>
+                    <i
+                        className="ti ti-bucket"
+                        aria-hidden="true"
+                        style={{ fontSize: 44, color: "#818CF8" }}
                     />
                 </div>
             )}
 
             {upcoming.length > 0 && (
-                <div style={todays ? caption : { ...caption, borderTop: "none", paddingTop: 0 }}>
-                    Upcoming
-                    {upcoming.map((d, i) => (
-                        <div
+                <div style={{ marginTop: 14 }}>
+                    <div style={section}>
+                        <i className="ti ti-calendar-time" aria-hidden="true" /> Upcoming
+                    </div>
+                    {upcoming.map((d) => (
+                        <DayRow
                             key={d.workDate}
-                            style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}
-                        >
-                            <DayRow
-                                ymd={d.workDate}
-                                mode="upcoming"
-                                first={i === 0}
-                                services={d.services}
-                                done={d.done}
-                            />
-                        </div>
+                            ymd={d.workDate}
+                            mode="upcoming"
+                            services={d.services}
+                            done={d.done}
+                        />
                     ))}
                 </div>
             )}
 
-            {recent.length > 0 && (
-                <div
-                    style={
-                        todays || upcoming.length
-                            ? caption
-                            : { ...caption, borderTop: "none", paddingTop: 0 }
-                    }
-                >
-                    Recent days
-                    {recent.map((d, i) => (
-                        <div
-                            key={d.workDate}
-                            style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}
+            {days.some((d) => d.workDate < today) && (
+                <div style={{ marginTop: 14 }}>
+                    <div
+                        style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                        }}
+                    >
+                        <div style={section}>
+                            <i className="ti ti-history" aria-hidden="true" /> Recent Days
+                        </div>
+                        <select
+                            aria-label="Recent days range"
+                            value={range}
+                            onChange={(e) => setRange(Number(e.target.value))}
+                            style={{
+                                border: "none",
+                                background: "transparent",
+                                color: "#3730A3",
+                                fontSize: 12,
+                                fontWeight: 600,
+                            }}
                         >
+                            <option value={7}>Last 7 Days</option>
+                            <option value={30}>Last 30 Days</option>
+                        </select>
+                    </div>
+                    <div style={{ maxHeight: 320, overflowY: "auto" }}>
+                        {recent.map((d) => (
                             <DayRow
+                                key={d.workDate}
                                 ymd={d.workDate}
                                 mode="past"
-                                first={i === 0}
                                 services={d.services}
                                 done={d.done}
                             />
-                        </div>
-                    ))}
+                        ))}
+                    </div>
                 </div>
             )}
         </div>

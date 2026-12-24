@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "dev": "nodemon server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "backup": "node src/scripts/backupData.js"
   },
   "keywords": [],
   "author": "",
@@ -24,6 +25,7 @@
     "ioredis": "^5.4.1",
     "multer": "^2.2.0",
     "razorpay": "^2.9.8",
+    "sanitize-html": "^2.18.2",
     "web-push": "^3.6.7"
   },
   "devDependencies": {

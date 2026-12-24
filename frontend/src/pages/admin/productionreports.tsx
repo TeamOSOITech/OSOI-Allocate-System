@@ -47,6 +47,7 @@ import CaseNo from "../../components/caseno";
 import { getCurrentUser, hasRole } from "../../utils/auth";
 import { fontSize, fontWeight, radius } from "../../styles/theme";
 import ShareButton from "../../components/sharebutton";
+import BlueDailyReport from "../blue/dailyreport";
 // Scrolls ONLY the page's own scroll area. element.scrollIntoView() would also
 // scroll the height-locked app shell, pushing header + sidebar up and leaving a
 // blank strip at the bottom.
@@ -68,6 +69,16 @@ function scrollWithinPage(el: HTMLElement | null, offset = 12) {
 }
 
 const API_BASE = import.meta.env.VITE_API_URL;
+
+// Roles allowed to open the Agent Report (same list as the backend
+// GET /api/blue/daily-report).
+const AGENT_REPORT_ROLES = [
+    "SUPER_ADMIN",
+    "OPS_MANAGER",
+    "AUDIT_MANAGER",
+    "PROCESS_LEAD",
+    "VERTICAL_HEAD",
+];
 const PAGE_SIZE = 15;
 // Backend clamps pageSize to 100 (servicecases.controller.js), so batches
 // must be 100 or the "short batch -> stop" check ends after page 1.
@@ -496,6 +507,9 @@ function caseMatchesFilters(
 export default function ProductionReport() {
     const isMobile = useIsMobile();
     const cardCols = useCardColumns();
+    // NEW: top-of-page switch between this service-wise report and the
+    // Agent Team "Agent-wise Daily Report" (same one as /blue/daily-report).
+    const [reportView, setReportView] = useState<"service" | "agent">("service");
     const [products, setProducts] = useState<Product[]>([]);
     const [employees, setEmployees] = useState<Employee[]>([]);
     const [clients, setClients] = useState<ClientOption[]>([]);
@@ -2507,6 +2521,52 @@ export default function ProductionReport() {
         </div>
     ) : null;
 
+    // NEW: Service Report / Agent Report switch (top of page). Agent Report is
+    // limited to the roles the backend allows for /api/blue/daily-report.
+    const canSeeAgentReport = hasRole(getCurrentUser(), AGENT_REPORT_ROLES);
+    const reportSwitch = canSeeAgentReport ? (
+        <div style={styles.reportSwitch} role="tablist" aria-label="Report type">
+            {(
+                [
+                    ["service", "Service Report", "ti ti-file-analytics"],
+                    ["agent", "Agent Report", "ti ti-users-group"],
+                ] as const
+            ).map(([key, label, icon]) => (
+                <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={reportView === key}
+                    onClick={() => setReportView(key)}
+                    style={{
+                        ...styles.reportSwitchBtn,
+                        ...(reportView === key ? styles.reportSwitchBtnActive : {}),
+                    }}
+                >
+                    <i className={icon} aria-hidden="true" />
+                    {label}
+                </button>
+            ))}
+        </div>
+    ) : null;
+
+    if (reportView === "agent" && canSeeAgentReport) {
+        return (
+            <div style={styles.root}>
+                <div
+                    style={{
+                        ...styles.contentBody,
+                        padding: isMobile ? "16px 16px 0" : "20px 24px 0",
+                        paddingBottom: 0,
+                    }}
+                >
+                    {reportSwitch}
+                </div>
+                <BlueDailyReport />
+            </div>
+        );
+    }
+
     return (
         <div style={styles.root}>
             <div
@@ -2515,6 +2575,7 @@ export default function ProductionReport() {
                     padding: isMobile ? "16px" : "20px 24px",
                 }}
             >
+                {reportSwitch}
                 <div style={styles.headerRow}>
                     <div>
                         <h2
@@ -3182,6 +3243,34 @@ const styles: Record<string, CSSProperties> = {
         borderRadius: `${radius.lg}px ${radius.lg}px 0 0`,
     },
     contentBody: { padding: "20px 24px", display: "flex", flexDirection: "column", gap: 16 },
+    reportSwitch: {
+        display: "inline-flex",
+        alignSelf: "flex-start",
+        gap: 4,
+        padding: 4,
+        background: "#fff",
+        border: "1px solid #e1e7f0",
+        borderRadius: 999,
+    },
+    reportSwitchBtn: {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "7px 16px",
+        border: "none",
+        borderRadius: 999,
+        background: "transparent",
+        color: "#6B7280",
+        fontSize: fontSize.sm,
+        fontWeight: fontWeight.semibold,
+        cursor: "pointer",
+        whiteSpace: "nowrap",
+    },
+    reportSwitchBtnActive: {
+        background: "linear-gradient(135deg,#2563EB,#1E40AF)",
+        color: "#fff",
+        boxShadow: "0 1px 4px rgba(0,0,0,0.18)",
+    },
     headerRow: {
         display: "flex",
         alignItems: "flex-start",

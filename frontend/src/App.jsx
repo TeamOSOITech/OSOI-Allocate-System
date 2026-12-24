@@ -32,7 +32,7 @@ const Products = lazy(() => import("./pages/admin/products"));
 const DailyWork = lazy(() => import("./pages/admin/dailywork"));
 const AddUser = lazy(() => import("./pages/admin/adduser"));
 const Clients = lazy(() => import("./pages/admin/clients"));
-const Employees = lazy(() => import("./pages/admin/employees"));
+const Employees = lazy(() => import("./pages/admin/employeeshub"));
 const ManualAllocation = lazy(() => import("./pages/admin/manualallocation"));
 // NEW: redesigned self-service allocation for Team Member / Vertical
 // Head — same route as ManualAllocation, different component (see
@@ -46,6 +46,11 @@ const QC = lazy(() => import("./pages/admin/qc"));
 // page (see the QC Queue / Audit Queue toggle inside qc.tsx). The old
 // file is left in place, just no longer imported/routed.
 const Profile = lazy(() => import("./pages/profile"));
+// NEW: "My Attendance" — personal attendance page (stats, timings, daily
+// log + calendar built from the biometric punches). Open to every
+// logged-in user; the API only ever returns the caller's own data.
+const MyAttendance = lazy(() => import("./pages/myattendance"));
+const Leave = lazy(() => import("./pages/leave"));
 const ProductionReports = lazy(() => import("./pages/admin/productionreports"));
 const History = lazy(() => import("./pages/admin/history"));
 const Billing = lazy(() => import("./pages/admin/billing"));
@@ -93,6 +98,9 @@ const API_URL = import.meta.env.VITE_API_URL;
 // expands later; nothing else about the routing needs to change.
 const NORMAL_USER_ALLOWED_PATHS = [
     "/report",
+    // NEW: personal attendance page (own punches only).
+    "/my-attendance",
+    "/leave",
     "/history",
     "/daily-work",
     "/profile",
@@ -116,6 +124,16 @@ const NORMAL_USER_ALLOWED_PATHS = [
     "/blue/submit",
 ];
 const NORMAL_USER_HOME = "/report";
+// HR: only these pages (no services, clients, daily cases, reports, approvals).
+const HR_ALLOWED_PATHS = [
+    "/report",
+    "/my-attendance",
+    "/leave",
+    "/profile",
+    "/employees",
+    "/subscription",
+    "/shared-with-me",
+];
 const CLIENT_HOME = "/client-dashboard";
 
 // COOKIE-AUTH: accessToken/refreshToken now live in httpOnly cookies the
@@ -144,6 +162,10 @@ const PrivateRoute = ({ children, requiredRole = null }) => {
     // bounces them back there. The API enforces the same server-side.
     if (user?.role === "CLIENT" && location.pathname !== CLIENT_HOME) {
         return <Navigate to={CLIENT_HOME} replace />;
+    }
+
+    if (user?.role === "HR" && !HR_ALLOWED_PATHS.includes(location.pathname)) {
+        return <Navigate to={NORMAL_USER_HOME} replace />;
     }
 
     // Role-based access, Phase 1: Normal User can only ever reach the
@@ -408,6 +430,32 @@ function App() {
                                     <PrivateRoute>
                                         <AppLayout onLogout={handleLogout}>
                                             <Home user={user} />
+                                        </AppLayout>
+                                    </PrivateRoute>
+                                }
+                            />
+
+                            {/* NEW: My Attendance — every internal role. The backend
+                    (GET /api/attendance/me) is scoped to the caller, so there is
+                    nothing to gate by role here. */}
+                            <Route
+                                path="/my-attendance"
+                                element={
+                                    <PrivateRoute>
+                                        <AppLayout onLogout={handleLogout}>
+                                            <MyAttendance />
+                                        </AppLayout>
+                                    </PrivateRoute>
+                                }
+                            />
+
+                            {/* Leave: balances, apply, approvals, policy. */}
+                            <Route
+                                path="/leave"
+                                element={
+                                    <PrivateRoute>
+                                        <AppLayout onLogout={handleLogout}>
+                                            <Leave />
                                         </AppLayout>
                                     </PrivateRoute>
                                 }

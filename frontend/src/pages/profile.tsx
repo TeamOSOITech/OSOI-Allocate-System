@@ -14,6 +14,7 @@ import { useRoleLabels } from "../context/roleLabelsContext";
 import { useOrgSettings } from "../context/orgsettings";
 import { useCollarMode } from "../context/collarmode";
 import BlueAllocationBlock from "./blue/allocationblock";
+import PersonalDetailsPanel from "../components/personalDetailsPanel";
 import AllocationAcceptancePopup from "../components/allocationacceptancepopup";
 
 const API_BASE = import.meta.env.VITE_API_URL;
@@ -304,11 +305,23 @@ type CaseRow = {
     returnedAt?: string | null;
 };
 
-function notAcceptedNote(reason?: string | null) {
+// Not accepted within the time limit: on the allocation day it reads
+// "You missed" (Today tab); from the next day it is history in Past.
+function isNotAcceptedToday(c: { allocatedAt?: string | null; workDate?: string | null }) {
+    return allocDay(c.allocatedAt, c.workDate) === todayStr();
+}
+function notAcceptedLabel(c: {
+    allocatedAt?: string | null;
+    workDate?: string | null;
+    returnReason?: string | null;
+}) {
+    if (c.returnReason === "DECLINED") return "Declined";
+    return isNotAcceptedToday(c) ? "You missed" : "Not accepted";
+}
+function notAcceptedNote(reason?: string | null, today = false) {
     if (reason === "DECLINED") return "You declined · returned to pool";
-    if (reason === "NOT_ACCEPTED_AUTO_RETURN")
-        return "Allocated, not accepted in time · returned to pool";
-    return "Allocated, but not accepted · returned to pool";
+    if (today) return "You didn't accept this in time · returned to pool";
+    return "Was allocated to you, but not accepted · returned to pool";
 }
 
 function isSubmitted(c: CaseRow) {
@@ -654,6 +667,8 @@ export default function Profile({ onLogout }: ProfileProps) {
     const GRADIENT = `linear-gradient(135deg, ${BRAND.lightBlue}, ${BRAND.blue})`;
     const styles = getStyles(BRAND, GRADIENT);
     const hoverCss = getHoverCss(BRAND);
+    // HR has no case / allocation work, so those sections are not shown.
+    const isHr = String(JSON.parse(localStorage.getItem("user") || "null")?.role) === "HR";
 
     const [profile, setProfile] = useState<ProfileData | null>(null);
     const [employee, setEmployee] = useState<EmployeeData | null>(null);
@@ -823,6 +838,22 @@ export default function Profile({ onLogout }: ProfileProps) {
     const viewingRef = useRef<string | null>(null);
     const [viewingId, setViewingId] = useState<string | null>(null);
     const isViewingOther = !!viewingId && viewingId !== myId;
+    // Personal details + documents: View / Edit (own profile; Admin & HR for others)
+    const [personalMode, setPersonalMode] = useState<"view" | "edit" | null>(null);
+    const meRole = String(JSON.parse(localStorage.getItem("user") || "null")?.role || "");
+    // own profile: yes. Someone else's: Global Admin, or their Reporting Manager
+    // (view only). The backend enforces the same rule.
+    const meEmailLc = String(JSON.parse(localStorage.getItem("user") || "null")?.email || "")
+        .trim()
+        .toLowerCase();
+    const isMyReport =
+        !!meEmailLc &&
+        String(employee?.reportingManager || "")
+            .trim()
+            .toLowerCase() === meEmailLc;
+    const canOpenPersonal = !isViewingOther || meRole === "SUPER_ADMIN" || isMyReport;
+    const canEditPersonal = !isViewingOther || meRole === "SUPER_ADMIN";
+    const personalUserId = (isViewingOther ? viewingId : myId) || "";
     const [empList, setEmpList] = useState<SearchEmp[]>([]);
     const [empQuery, setEmpQuery] = useState("");
     const [empDropOpen, setEmpDropOpen] = useState(false);
@@ -1107,8 +1138,8 @@ export default function Profile({ onLogout }: ProfileProps) {
 
             const [employeeRes, casesRes, batchesRes] = await Promise.all([
                 selfId ? authFetch(`${API_BASE}/api/employees/${selfId}`) : Promise.resolve(null),
-                authFetch(casesUrl(targetId)),
-                selfId
+                isHr ? Promise.resolve(null) : authFetch(casesUrl(targetId)),
+                selfId && !isHr
                     ? authFetch(`${API_BASE}/api/allocations?employeeId=${selfId}`)
                     : Promise.resolve(null),
             ]);
@@ -1117,8 +1148,8 @@ export default function Profile({ onLogout }: ProfileProps) {
                 const emp = await safeJson(employeeRes);
                 if (employeeRes.ok) setEmployee(emp);
             }
-            const casesJson = await safeJson(casesRes);
-            if (casesRes.ok && casesJson.success) {
+            const casesJson = casesRes ? await safeJson(casesRes) : null;
+            if (casesRes?.ok && casesJson.success) {
                 // ids normalized to strings so they match the client/subclient dropdowns
                 setCases(
                     (casesJson.data || []).map((row: any) => ({
@@ -1128,7 +1159,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                         subclientId: row.subclientId != null ? String(row.subclientId) : null,
                     }))
                 );
-            } else {
+            } else if (casesRes) {
                 console.error("Failed to load cases:", casesJson?.message);
             }
             if (batchesRes) {
@@ -1374,6 +1405,17 @@ export default function Profile({ onLogout }: ProfileProps) {
         [rawMissedCases, carriedBackIds]
     );
 
+    // Not accepted in time TODAY -> Today tab ("You missed"); from tomorrow
+    // it moves to Past by itself because the allocation day changes.
+    const missedTodayCases = useMemo(
+        () => missedCases.filter((c) => c.wasAccepted === false && isNotAcceptedToday(c)),
+        [missedCases]
+    );
+    const missedPastCases = useMemo(
+        () => missedCases.filter((c) => !(c.wasAccepted === false && isNotAcceptedToday(c))),
+        [missedCases]
+    );
+
     // NEW: Past Allocation = real past cases + the ones I left pending
     // (read-only history rows, newest first).
     // FIX: newest allocation first, with the "left pending" history rows mixed
@@ -1386,11 +1428,11 @@ export default function Profile({ onLogout }: ProfileProps) {
             const w = Date.parse(`${c.workDate || ""}T00:00:00`);
             return Number.isNaN(w) ? 0 : w;
         };
-        return [...pastCases, ...missedCases].sort(
+        return [...pastCases, ...missedPastCases].sort(
             (a, b) => stamp(b) - stamp(a) || (b.caseNumber || "").localeCompare(a.caseNumber || "")
         );
-    }, [pastCases, missedCases]);
-    const baseRows = activeTab === "today" ? todaysCases : pastRows;
+    }, [pastCases, missedPastCases]);
+    const baseRows = activeTab === "today" ? [...todaysCases, ...missedTodayCases] : pastRows;
 
     const filteredRows = useMemo(() => {
         return baseRows.filter((c) => {
@@ -1427,7 +1469,10 @@ export default function Profile({ onLogout }: ProfileProps) {
         const today = todayStr();
         const q = search.trim().toLowerCase();
         // returned-to-pool counts are history: Past tab only
-        const source = activeTab === "today" ? myCounts : [...myCountsPast, ...missedCounts];
+        const source =
+            activeTab === "today"
+                ? [...myCountsPast, ...missedCounts.filter((m) => m.wasAccepted === false)]
+                : [...myCountsPast, ...missedCounts];
         return (
             source
                 .filter((m) =>
@@ -1523,15 +1568,15 @@ export default function Profile({ onLogout }: ProfileProps) {
         // with me are left out of the Past Received + Completed numbers.
         const countable = pastCases.filter((c) => !carriedBackIds.has(String(c.id)));
         const submitted = countable.filter(isSubmitted).length;
-        const pending = countable.length - submitted + missedCases.length + waiting;
+        const pending = countable.length - submitted + missedPastCases.length + waiting;
         return {
-            total: countable.length + missedCases.length + waiting,
-            withNo: countable.length + missedCases.length,
+            total: countable.length + missedPastCases.length + waiting,
+            withNo: countable.length + missedPastCases.length,
             waiting,
             submitted,
             pending,
         };
-    }, [pastCases, missedCases, missedCounts, myCountsPast, carriedBackIds]);
+    }, [pastCases, missedPastCases, missedCounts, myCountsPast, carriedBackIds]);
 
     // Numbers for the 5 cards at the top, for the period picked in the
     // Daily / Monthly dropdown:
@@ -3462,7 +3507,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                             alignSelf: isMobile ? "flex-start" : "flex-end",
                         }}
                     >
-                        {!isViewingOther && (
+                        {canOpenPersonal && personalUserId && (
                             <div
                                 style={{
                                     display: "flex",
@@ -3471,7 +3516,16 @@ export default function Profile({ onLogout }: ProfileProps) {
                                     alignSelf: isMobile ? "flex-start" : "flex-end",
                                 }}
                             >
-                                {editingProfile && (
+                                <button
+                                    type="button"
+                                    style={styles.editProfileBtn}
+                                    className="pf-btn pf-btn-outline"
+                                    onClick={() => setPersonalMode("view")}
+                                    title="View personal details and documents"
+                                >
+                                    <i className="ti ti-eye" aria-hidden="true" /> View
+                                </button>
+                                {editingProfile && !isViewingOther && (
                                     <button
                                         type="button"
                                         className="pf-btn pf-btn-outline"
@@ -3482,27 +3536,39 @@ export default function Profile({ onLogout }: ProfileProps) {
                                         Cancel
                                     </button>
                                 )}
-                                <button
-                                    type="button"
-                                    style={styles.editProfileBtn}
-                                    className="pf-btn pf-btn-outline"
-                                    disabled={savingProfile}
-                                    onClick={() =>
-                                        editingProfile
-                                            ? handleSaveProfile()
-                                            : setEditingProfile(true)
-                                    }
-                                >
-                                    {!editingProfile && <PencilIcon />}
-                                    {editingProfile
-                                        ? savingProfile
-                                            ? "Saving…"
-                                            : "Save"
-                                        : "Edit Profile"}
-                                </button>
+                                {!isViewingOther && (
+                                    <button
+                                        type="button"
+                                        style={styles.editProfileBtn}
+                                        className="pf-btn pf-btn-outline"
+                                        disabled={savingProfile}
+                                        onClick={() =>
+                                            editingProfile
+                                                ? handleSaveProfile()
+                                                : (setEditingProfile(true), setPersonalMode("edit"))
+                                        }
+                                    >
+                                        {!editingProfile && <PencilIcon />}
+                                        {editingProfile
+                                            ? savingProfile
+                                                ? "Saving…"
+                                                : "Save"
+                                            : "Edit Profile"}
+                                    </button>
+                                )}
                             </div>
                         )}
-                        {!isBlueMode && (
+                        {personalMode && personalUserId && (
+                            <PersonalDetailsPanel
+                                key={`${personalUserId}-${personalMode}`}
+                                userId={personalUserId}
+                                name={name}
+                                mode={personalMode}
+                                canEdit={canEditPersonal}
+                                onClose={() => setPersonalMode(null)}
+                            />
+                        )}
+                        {!isBlueMode && !isHr && (
                             <div
                                 style={{
                                     display: "flex",
@@ -3547,10 +3613,14 @@ export default function Profile({ onLogout }: ProfileProps) {
                 {profileSaveError && <p style={styles.rowError}>{profileSaveError}</p>}
             </div>
 
-            {isBlueMode && <BlueAllocationBlock employeeId={isViewingOther ? viewingId : null} />}
-            {isBlueMode && <BlueWorkSummary employeeId={isViewingOther ? viewingId : null} />}
+            {isBlueMode && !isHr && (
+                <BlueAllocationBlock employeeId={isViewingOther ? viewingId : null} />
+            )}
+            {isBlueMode && !isHr && (
+                <BlueWorkSummary employeeId={isViewingOther ? viewingId : null} />
+            )}
 
-            {!isBlueMode && (
+            {!isBlueMode && !isHr && (
                 <>
                     {/* ---- Stats (click a card -> its cases table opens below) ---- */}
                     <div style={isMobile ? styles.statsGridMobile : styles.statsGrid}>
@@ -4223,7 +4293,11 @@ export default function Profile({ onLogout }: ProfileProps) {
                                             <span style={styles.countsBadge}>
                                                 {filteredCounts.reduce(
                                                     (sum, m) =>
-                                                        sum + (m.countDone ? 0 : m.remaining),
+                                                        sum +
+                                                        (m.countDone ||
+                                                        (activeTab === "today" && m.missed)
+                                                            ? 0
+                                                            : m.remaining),
                                                     0
                                                 )}{" "}
                                                 pending
@@ -4409,7 +4483,9 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                                         {mc.missed
                                                                                             ? mc.wasAccepted ===
                                                                                               false
-                                                                                                ? "Not accepted"
+                                                                                                ? notAcceptedLabel(
+                                                                                                      mc
+                                                                                                  )
                                                                                                 : "Not submitted"
                                                                                             : done
                                                                                               ? "All added"
@@ -4752,7 +4828,9 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                             >
                                                                                 {c.wasAccepted ===
                                                                                 false
-                                                                                    ? "Not accepted"
+                                                                                    ? notAcceptedLabel(
+                                                                                          c
+                                                                                      )
                                                                                     : "Missed"}
                                                                             </span>
                                                                             <div
@@ -4763,7 +4841,10 @@ export default function Profile({ onLogout }: ProfileProps) {
                                                                                 {c.wasAccepted ===
                                                                                 false
                                                                                     ? notAcceptedNote(
-                                                                                          c.returnReason
+                                                                                          c.returnReason,
+                                                                                          isNotAcceptedToday(
+                                                                                              c
+                                                                                          )
                                                                                       )
                                                                                     : "Not submitted · returned to pool"}
                                                                             </div>
@@ -7010,15 +7091,17 @@ export default function Profile({ onLogout }: ProfileProps) {
                                             : ""}
                                     </span>
                                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                                        <button
-                                            type="button"
-                                            className="pf-btn pf-btn-outline"
-                                            style={styles.selfAllocAllBtn}
-                                            disabled={addCnSubmitting || addCnRows.length < 2}
-                                            onClick={applyFirstClientToAll}
-                                        >
-                                            Apply row 1 client to all
-                                        </button>
+                                        {!(addCnCount.clientId && addCnCount.subclientId) && (
+                                            <button
+                                                type="button"
+                                                className="pf-btn pf-btn-outline"
+                                                style={styles.selfAllocAllBtn}
+                                                disabled={addCnSubmitting || addCnRows.length < 2}
+                                                onClick={applyFirstClientToAll}
+                                            >
+                                                Apply row 1 client to all
+                                            </button>
+                                        )}
                                         {addCnRows.length < addCnCount.remaining && (
                                             <button
                                                 type="button"
@@ -7117,7 +7200,7 @@ export default function Profile({ onLogout }: ProfileProps) {
             {/* Work someone else allocated to ME: Accept / Decline (with a reason) */}
             <AllocationAcceptancePopup
                 userKey={myId}
-                enabled={!isBlueMode && !isViewingOther && !!myId}
+                enabled={!isBlueMode && !isHr && !isViewingOther && !!myId}
                 // declined work leaves my lists - reload cases and counts
                 onChanged={() => {
                     refreshCases();
@@ -7129,7 +7212,7 @@ export default function Profile({ onLogout }: ProfileProps) {
             <TeamQueriesPopup
                 userKey={myId}
                 onViewOwn={openQueryModal}
-                enabled={!isBlueMode && !isViewingOther && !!myId}
+                enabled={!isBlueMode && !isHr && !isViewingOther && !!myId}
                 // NEW: "Go to this profile" -> opens that employee's profile with
                 // the All Query popup already open. Only roles that can view
                 // other profiles get the button.
@@ -7146,7 +7229,7 @@ export default function Profile({ onLogout }: ProfileProps) {
             {/* NEW: reportees (+ me) who did not submit yesterday - first login of the day */}
             <MissedSubmissionPopup
                 userKey={myId}
-                enabled={!isBlueMode && !isViewingOther && !!myId}
+                enabled={!isBlueMode && !isHr && !isViewingOther && !!myId}
                 onOpenProfile={
                     canViewOthers ? (employeeId: string) => openEmployee(employeeId) : undefined
                 }
@@ -8535,6 +8618,32 @@ function BlueWorkSummary({ employeeId }: { employeeId: string | null }) {
     const [loading, setLoading] = useState(true);
     const [err, setErr] = useState("");
     const [tick, setTick] = useState(0);
+    const [rate, setRate] = useState<number | null>(null);
+    const [openDay, setOpenDay] = useState("");
+    const [showAll, setShowAll] = useState(false);
+
+    // Completion rate = duties ticked / duties allocated, up to today
+    useEffect(() => {
+        let cancelled = false;
+        setRate(null);
+        const q = employeeId ? `?employeeId=${encodeURIComponent(employeeId)}` : "";
+        authFetch(`${API_BASE}/api/blue/my-allocations${q}`, { cache: "no-store" })
+            .then((r) => safeJson(r))
+            .then((j) => {
+                let all = 0;
+                let done = 0;
+                for (const d of j?.data?.days || []) {
+                    if (d.workDate > j.data.today) continue;
+                    all += d.services.length;
+                    done += d.services.filter((x: string) => d.done.includes(x)).length;
+                }
+                if (!cancelled && all) setRate(Math.round((done / all) * 100));
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [employeeId, tick]);
 
     // reload after the Submit Work popup saves
     useEffect(() => {
@@ -8685,41 +8794,58 @@ function BlueWorkSummary({ employeeId }: { employeeId: string | null }) {
                     {[
                         {
                             v: submissions.length,
-                            l: submissions.length === 1 ? "day submitted" : "days submitted",
+                            l: "Days Submitted",
+                            icon: "ti-calendar-check",
                             bg: "#EEF2FF",
-                            fg: "#3730A3",
+                            fg: "#4F46E5",
                         },
                         {
                             v: totalServices,
-                            l: totalServices === 1 ? "service done" : "services done",
+                            l: "Services Done",
+                            icon: "ti-circle-check",
                             bg: "#ECFDF5",
                             fg: "#047857",
+                        },
+                        {
+                            v: rate === null ? "—" : `${rate}%`,
+                            l: "Completion Rate",
+                            icon: "ti-chart-bar",
+                            bg: "#EEF2FF",
+                            fg: "#4F46E5",
                         },
                     ].map((t) => (
                         <div
                             key={t.l}
                             style={{
+                                flex: "1 1 140px",
                                 display: "flex",
-                                alignItems: "baseline",
-                                gap: 8,
-                                padding: "6px 12px",
+                                alignItems: "center",
+                                gap: 12,
+                                padding: "10px 12px",
                                 borderRadius: 12,
                                 background: t.bg,
                             }}
                         >
-                            <span
-                                style={{
-                                    fontSize: 18,
-                                    fontWeight: 800,
-                                    color: t.fg,
-                                    lineHeight: 1,
-                                }}
-                            >
-                                {t.v}
-                            </span>
-                            <span style={{ fontSize: 11.5, color: "#4B5563", fontWeight: 600 }}>
-                                {t.l}
-                            </span>
+                            <i
+                                className={`ti ${t.icon}`}
+                                aria-hidden="true"
+                                style={{ fontSize: 24, color: t.fg }}
+                            />
+                            <div>
+                                <div
+                                    style={{
+                                        fontSize: 18,
+                                        fontWeight: 800,
+                                        color: "#17181C",
+                                        lineHeight: 1.1,
+                                    }}
+                                >
+                                    {t.v}
+                                </div>
+                                <div style={{ fontSize: 11.5, color: "#4B5563", fontWeight: 600 }}>
+                                    {t.l}
+                                </div>
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -8774,84 +8900,144 @@ function BlueWorkSummary({ employeeId }: { employeeId: string | null }) {
                 </div>
             )}
 
-            {/* day-by-day history */}
+            {/* submission history */}
             {submissions.length > 0 && (
-                <div style={{ marginTop: 10 }}>
-                    {submissions.map((s, i) => {
-                        const d = parts(s.workDate);
-                        const isToday = s.workDate === today;
-                        return (
-                            <div
-                                key={s.workDate}
+                <div style={{ marginTop: 12 }}>
+                    <div
+                        style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            marginBottom: 8,
+                        }}
+                    >
+                        <div
+                            style={{
+                                fontSize: 13,
+                                fontWeight: 700,
+                                color: "#17181C",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6,
+                            }}
+                        >
+                            <i className="ti ti-history" aria-hidden="true" /> Submission History
+                        </div>
+                        {submissions.length > 5 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowAll((v) => !v)}
                                 style={{
-                                    display: "flex",
-                                    gap: 12,
-                                    padding: "10px 0",
-                                    borderTop: i === 0 ? "none" : "1px solid #F1F2F6",
-                                    alignItems: "flex-start",
+                                    border: "none",
+                                    background: "transparent",
+                                    color: "#4F46E5",
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    cursor: "pointer",
                                 }}
                             >
-                                <div
-                                    style={{
-                                        flex: "0 0 44px",
-                                        width: 44,
-                                        padding: "5px 0",
-                                        borderRadius: 10,
-                                        textAlign: "center",
-                                        background: isToday ? "#DCFCE7" : "#EEF2FF",
-                                        color: isToday ? "#166534" : "#3730A3",
-                                    }}
-                                >
-                                    <div style={{ fontSize: 15, fontWeight: 800, lineHeight: 1.1 }}>
-                                        {d.day}
-                                    </div>
-                                    <div style={{ fontSize: 10, fontWeight: 700 }}>{d.month}</div>
-                                </div>
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                    <div
+                                {showAll ? "Show Less" : "View All"}
+                            </button>
+                        )}
+                    </div>
+                    <div
+                        style={{
+                            border: "1px solid #EEF0F8",
+                            borderRadius: 12,
+                            overflow: "hidden",
+                        }}
+                    >
+                        <div
+                            style={{
+                                display: "grid",
+                                gridTemplateColumns: "1fr 1fr 100px",
+                                padding: "7px 14px",
+                                background: "#EEF2FF",
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: "#3D4459",
+                            }}
+                        >
+                            <span>Date</span>
+                            <span>Services</span>
+                            <span>Status</span>
+                        </div>
+                        {(showAll ? submissions : submissions.slice(0, 5)).map((s) => {
+                            const d = parts(s.workDate);
+                            const open = openDay === s.workDate;
+                            return (
+                                <div key={s.workDate} style={{ borderTop: "1px solid #EEF0F8" }}>
+                                    <button
+                                        type="button"
+                                        aria-expanded={open}
+                                        onClick={() => setOpenDay(open ? "" : s.workDate)}
                                         style={{
-                                            fontSize: 11.5,
-                                            color: "#767F92",
-                                            marginBottom: 6,
+                                            display: "grid",
+                                            gridTemplateColumns: "1fr 1fr 100px",
+                                            alignItems: "center",
+                                            width: "100%",
+                                            padding: "7px 14px",
+                                            border: "none",
+                                            background: "transparent",
+                                            textAlign: "left",
+                                            cursor: "pointer",
+                                            fontFamily: "inherit",
+                                            fontSize: 12,
+                                            color: "#3D4459",
                                         }}
                                     >
-                                        <span style={{ fontWeight: 700, color: "#3D4459" }}>
-                                            {isToday ? "Today" : d.weekday}
-                                        </span>{" "}
-                                        · {s.services.length}{" "}
-                                        {s.services.length === 1 ? "service" : "services"}
-                                    </div>
-                                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                        {s.services.map((n) => (
-                                            <span key={n} style={pill("#F3F4F8", "#374151")}>
+                                        <span>
+                                            {d.day} {d.month}, {d.weekday}
+                                        </span>
+                                        <span>
+                                            {s.services.length}{" "}
+                                            {s.services.length === 1 ? "service" : "services"}
+                                        </span>
+                                        <span>
+                                            <span style={pill("#DCFCE7", "#166534")}>
                                                 <i
-                                                    className="ti ti-check"
+                                                    className="ti ti-circle-check"
                                                     aria-hidden="true"
-                                                    style={{ color: "#16A34A" }}
                                                 />
-                                                {n}
+                                                Submitted
                                             </span>
-                                        ))}
-                                    </div>
-                                    {s.note && (
-                                        <div
-                                            style={{
-                                                marginTop: 8,
-                                                padding: "6px 10px",
-                                                borderLeft: "3px solid #C7D2FE",
-                                                background: "#FAFBFF",
-                                                borderRadius: "0 8px 8px 0",
-                                                fontSize: 11.5,
-                                                color: "#5B6479",
-                                            }}
-                                        >
-                                            {s.note}
+                                        </span>
+                                    </button>
+                                    {open && (
+                                        <div style={{ padding: "0 14px 10px" }}>
+                                            <div
+                                                style={{
+                                                    display: "flex",
+                                                    gap: 6,
+                                                    flexWrap: "wrap",
+                                                }}
+                                            >
+                                                {s.services.map((n) => (
+                                                    <span
+                                                        key={n}
+                                                        style={pill("#F3F4F8", "#374151")}
+                                                    >
+                                                        {n}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            {s.note && (
+                                                <div
+                                                    style={{
+                                                        marginTop: 8,
+                                                        fontSize: 11.5,
+                                                        color: "#5B6479",
+                                                    }}
+                                                >
+                                                    {s.note}
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
-                            </div>
-                        );
-                    })}
+                            );
+                        })}
+                    </div>
                 </div>
             )}
         </div>
@@ -9030,7 +9216,7 @@ function MobileRow({
                 >
                     {c.missed
                         ? c.wasAccepted === false
-                            ? "Not accepted"
+                            ? notAcceptedLabel(c)
                             : "Missed"
                         : submitted
                           ? "Submitted"
@@ -9061,7 +9247,7 @@ function MobileRow({
             {c.missed ? (
                 <div style={styles.smallMuted}>
                     {c.wasAccepted === false
-                        ? notAcceptedNote(c.returnReason)
+                        ? notAcceptedNote(c.returnReason, isNotAcceptedToday(c))
                         : "Assigned to you but left pending — returned to pool"}
                 </div>
             ) : readOnly ? null : isOpenQuery(c) ? (

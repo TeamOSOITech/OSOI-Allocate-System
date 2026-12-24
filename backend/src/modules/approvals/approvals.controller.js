@@ -392,9 +392,20 @@ async function applyApprovedAction(request) {
         teams,
         has_case_number,
         status,
+        is_full_day,
+        duties,
       } = body;
       await productsService.createProduct(
-        { product_name, time_taken, time_unit, teams, has_case_number, status },
+        {
+          product_name,
+          time_taken,
+          time_unit,
+          teams,
+          has_case_number,
+          status,
+          is_full_day,
+          duties,
+        },
         orgId,
       );
       break;
@@ -408,10 +419,21 @@ async function applyApprovedAction(request) {
         teams,
         has_case_number,
         status,
+        is_full_day,
+        duties,
       } = body;
       await productsService.updateProduct(
         id,
-        { product_name, time_taken, time_unit, teams, has_case_number, status },
+        {
+          product_name,
+          time_taken,
+          time_unit,
+          teams,
+          has_case_number,
+          status,
+          is_full_day,
+          duties,
+        },
         orgId,
       );
       break;

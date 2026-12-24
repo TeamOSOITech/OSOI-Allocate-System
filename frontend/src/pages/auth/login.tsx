@@ -107,6 +107,10 @@ const LoginForm = () => {
                 window.location.href = "/profile";
                 break;
 
+            case "HR":
+                window.location.href = "/profile";
+                break;
+
             case "CLIENT":
                 window.location.href = "/client-dashboard";
                 break;
@@ -1299,6 +1303,7 @@ const homeForRole = (role?: string | null): string | null => {
         case "PROCESS_LEAD":
         case "VERTICAL_HEAD":
         case "TEAM_MEMBER":
+        case "HR":
             return "/profile";
         case "CLIENT":
             return "/client-dashboard";

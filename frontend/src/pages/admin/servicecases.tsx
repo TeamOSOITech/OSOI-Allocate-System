@@ -3,6 +3,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { authFetch } from "../../utils/authFetch";
+import { getCurrentUser, hasRole } from "../../utils/auth";
 import { caseLabel } from "../../utils/caseLabel";
 import CaseNo from "../../components/caseno";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
@@ -120,6 +121,7 @@ type Product = {
     product_name: string;
     has_case_number?: boolean;
     status?: string | null; // "Active" | "Inactive"
+    is_full_day?: boolean; // Full Day (agent-type) services never carry cases
 };
 type Client = { id: string; name: string };
 // NEW: Subclient — id + name + which client it belongs to, used to
@@ -368,11 +370,19 @@ type ServiceCasesKpi = {
     employees: number | null;
 };
 
+// Only these roles may edit a case's Client / Subclient after it was created
+// or assigned. Everyone else sees them as plain text (no pencil button).
+const CLIENT_EDIT_ROLES = ["SUPER_ADMIN", "OPS_MANAGER"];
+
 export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
+    const canEditClient = hasRole(getCurrentUser(), CLIENT_EDIT_ROLES);
     const isMobile = useIsMobile();
     const navigate = useNavigate();
     const [products, setProducts] = useState<Product[]>([]);
     const [productsLoading, setProductsLoading] = useState(true);
+    // Full Day services carry no case numbers / counts, so every service
+    // dropdown on this page leaves them out.
+    const caseProducts = products.filter((p) => !p.is_full_day);
     // NEW: Case Register — Client column. Fetched once, same list the
     // Clients page uses, just for the inline dropdown here.
     const [clients, setClients] = useState<Client[]>([]);
@@ -1600,7 +1610,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                         disabled={productsLoading}
                                     >
                                         <option value="">-- Select service --</option>
-                                        {products
+                                        {caseProducts
                                             .filter((p) => p.status !== "Inactive")
                                             .map((p) => (
                                                 <option key={p.id} value={p.id}>
@@ -1894,7 +1904,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                             }
                                         >
                                             <option value="">All</option>
-                                            {products.map((p) => (
+                                            {caseProducts.map((p) => (
                                                 <option key={p.id} value={p.id}>
                                                     {p.product_name}
                                                 </option>
@@ -2134,7 +2144,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                             }}
                                         >
                                             <option value="">All</option>
-                                            {products.map((p) => (
+                                            {caseProducts.map((p) => (
                                                 <option key={p.id} value={p.id}>
                                                     {p.product_name}
                                                 </option>
@@ -2183,8 +2193,8 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                     style={{
                                         ...styles.tableHeadRow,
                                         gridTemplateColumns: selectMode
-                                            ? "32px 150px 1fr 1fr 1fr 100px 76px"
-                                            : "150px 1fr 1fr 1fr 100px 76px",
+                                            ? "32px 250px 1fr 1fr 1fr 110px 84px"
+                                            : "250px 1fr 1fr 1fr 110px 84px",
                                     }}
                                 >
                                     {selectMode && (
@@ -2233,7 +2243,7 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                             : "No cases logged yet."}
                                     </div>
                                 ) : (
-                                    cases.map((c) => {
+                                    cases.map((c, rowIdx) => {
                                         const isEditingRow = editingRowId === c.id;
                                         const isSelected = selectedIds.has(c.id);
                                         return (
@@ -2242,8 +2252,11 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                                 style={{
                                                     ...styles.tableRow,
                                                     gridTemplateColumns: selectMode
-                                                        ? "32px 150px 1fr 1fr 1fr 100px 76px"
-                                                        : "150px 1fr 1fr 1fr 100px 76px",
+                                                        ? "32px 250px 1fr 1fr 1fr 110px 84px"
+                                                        : "250px 1fr 1fr 1fr 110px 84px",
+                                                    ...(rowIdx % 2
+                                                        ? { background: "#F8FAFD" }
+                                                        : null),
                                                     ...(isSelected
                                                         ? styles.tableRowSelected
                                                         : null),
@@ -2399,35 +2412,37 @@ export default function ServiceCases({ kpi }: { kpi?: ServiceCasesKpi } = {}) {
                                                     {formatDisplayDate(c.workDate)}
                                                 </span>
                                                 <span style={styles.colAction}>
-                                                    <button
-                                                        type="button"
-                                                        style={{
-                                                            ...styles.editBtn,
-                                                            ...(isEditingRow
-                                                                ? styles.editBtnActive
-                                                                : null),
-                                                        }}
-                                                        onClick={() =>
-                                                            setEditingRowId((prev) =>
-                                                                prev === c.id ? null : c.id
-                                                            )
-                                                        }
-                                                        aria-label={`Edit ${c.caseNumber}`}
-                                                        title={
-                                                            isEditingRow
-                                                                ? "Done editing"
-                                                                : "Edit client / subclient"
-                                                        }
-                                                    >
-                                                        <i
-                                                            className={
-                                                                isEditingRow
-                                                                    ? "ti ti-check"
-                                                                    : "ti ti-pencil"
+                                                    {canEditClient && (
+                                                        <button
+                                                            type="button"
+                                                            style={{
+                                                                ...styles.editBtn,
+                                                                ...(isEditingRow
+                                                                    ? styles.editBtnActive
+                                                                    : null),
+                                                            }}
+                                                            onClick={() =>
+                                                                setEditingRowId((prev) =>
+                                                                    prev === c.id ? null : c.id
+                                                                )
                                                             }
-                                                            style={{ fontSize: fontSize.md }}
-                                                        />
-                                                    </button>
+                                                            aria-label={`Edit ${c.caseNumber}`}
+                                                            title={
+                                                                isEditingRow
+                                                                    ? "Done editing"
+                                                                    : "Edit client / subclient"
+                                                            }
+                                                        >
+                                                            <i
+                                                                className={
+                                                                    isEditingRow
+                                                                        ? "ti ti-check"
+                                                                        : "ti ti-pencil"
+                                                                }
+                                                                style={{ fontSize: fontSize.md }}
+                                                            />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
                                                         style={{
@@ -2969,11 +2984,13 @@ function getStyles(isMobile: boolean): Record<string, CSSProperties> {
         // and swallow the gap the way flex:1 + variable text does).
         tableHeadRow: {
             display: "grid",
-            gridTemplateColumns: "32px 150px 1fr 1fr 1fr 100px 76px",
-            alignItems: "center",
-            columnGap: 20,
-            padding: "10px 20px",
-            background: "#F4F8FD",
+            textAlign: "left",
+            gridTemplateColumns: "32px 250px 1fr 1fr 1fr 110px 84px",
+            alignItems: "stretch",
+            columnGap: 0,
+            padding: 0,
+            background: "#EAF1FB",
+            borderTop: "1px solid #DDE3EE",
             fontSize: fontSize.xs,
             fontWeight: fontWeight.semibold,
             color: "#767F92",
@@ -2982,11 +2999,12 @@ function getStyles(isMobile: boolean): Record<string, CSSProperties> {
         },
         tableRow: {
             display: "grid",
-            gridTemplateColumns: "32px 150px 1fr 1fr 1fr 100px 76px",
-            alignItems: "center",
-            columnGap: 20,
-            padding: "12px 20px",
-            borderTop: "1px solid #f1f1f1",
+            textAlign: "left",
+            gridTemplateColumns: "32px 250px 1fr 1fr 1fr 110px 84px",
+            alignItems: "stretch",
+            columnGap: 0,
+            padding: 0,
+            borderTop: "1px solid #DDE3EE",
             fontSize: fontSize.base,
             color: "#17181C",
         },
@@ -3000,6 +3018,7 @@ function getStyles(isMobile: boolean): Record<string, CSSProperties> {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
+            borderRight: "1px solid #DDE3EE",
         },
         checkbox: {
             width: 16,
@@ -3008,12 +3027,26 @@ function getStyles(isMobile: boolean): Record<string, CSSProperties> {
             accentColor: BRAND.blue,
         },
         colCaseNo: {
+            justifyContent: "flex-start",
+            textAlign: "left",
+            padding: "8px 12px 8px 20px",
+            borderRight: "1px solid #DDE3EE",
+            display: "flex",
+            alignItems: "center",
+            boxSizing: "border-box",
             minWidth: 0,
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
         },
         colClient: {
+            justifyContent: "flex-start",
+            textAlign: "left",
+            padding: "8px 12px",
+            borderRight: "1px solid #DDE3EE",
+            display: "flex",
+            alignItems: "center",
+            boxSizing: "border-box",
             minWidth: 0,
         },
         // NEW: plain-text display for Client/Subclient cells when the
@@ -3022,7 +3055,8 @@ function getStyles(isMobile: boolean): Record<string, CSSProperties> {
         cellText: {
             display: "block",
             width: "100%",
-            padding: "6px 8px",
+            textAlign: "left",
+            padding: 0,
             boxSizing: "border-box",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -3040,21 +3074,37 @@ function getStyles(isMobile: boolean): Record<string, CSSProperties> {
             color: "#17181C",
         },
         colService: {
+            justifyContent: "flex-start",
+            textAlign: "left",
+            padding: "8px 12px",
+            borderRight: "1px solid #DDE3EE",
+            display: "flex",
+            alignItems: "center",
+            boxSizing: "border-box",
             minWidth: 0,
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
         },
         colDate: {
+            justifyContent: "flex-start",
+            textAlign: "left",
+            padding: "8px 12px",
+            borderRight: "1px solid #DDE3EE",
+            display: "flex",
+            alignItems: "center",
+            boxSizing: "border-box",
             minWidth: 0,
-            textAlign: "right",
+            whiteSpace: "nowrap",
         },
         // Fits both the edit and delete icon buttons side by side.
         colAction: {
             display: "flex",
             alignItems: "center",
-            justifyContent: "flex-end",
+            justifyContent: "center",
             gap: 8,
+            padding: "4px 8px",
+            boxSizing: "border-box",
         },
         // NEW: edit (pencil) icon button — sits immediately to the left
         // of Delete in the actions column.

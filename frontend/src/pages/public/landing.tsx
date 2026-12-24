@@ -1322,8 +1322,40 @@ const Landing = () => {
 
     const scrollTo = (id: string) => {
         setMenuOpen(false);
+        // Keep the URL in sync (#features etc.) so links are shareable and
+        // the Back button works; the click handlers preventDefault, so the
+        // browser no longer updates the hash on its own.
+        if (window.location.hash !== `#${id}`) {
+            window.history.pushState(null, "", `#${id}`);
+        }
         document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
     };
+
+    // "A Look Inside" opens a popup, not a section: set #screens, bring the
+    // nearest related section into view behind it, then open the popup.
+    const openScreens = () => {
+        setMenuOpen(false);
+        if (window.location.hash !== "#screens") {
+            window.history.pushState(null, "", "#screens");
+        }
+        document.getElementById("everything")?.scrollIntoView({ behavior: "smooth" });
+        setScreensOpen(true);
+    };
+
+    // Open the popup when the page is loaded with #screens, and clear the
+    // hash again when the popup closes (any way: X, backdrop, etc.).
+    useEffect(() => {
+        if (window.location.hash === "#screens") setScreensOpen(true);
+    }, []);
+    useEffect(() => {
+        if (!screensOpen && window.location.hash === "#screens") {
+            window.history.replaceState(
+                null,
+                "",
+                window.location.pathname + window.location.search
+            );
+        }
+    }, [screensOpen]);
 
     const renderCountryPicker = (variant: "desktop" | "mobile") => {
         const current = COUNTRIES.find((c) => c.code === country) ?? COUNTRIES[0];
@@ -1416,6 +1448,25 @@ const Landing = () => {
                 .lp-page h1, .lp-page h2, .lp-page h3 {
                     font-family: 'Sora', 'Inter', sans-serif;
                 }
+                /* Visible keyboard focus on every interactive element (WCAG 2.4.7) */
+                .lp-page a:focus-visible,
+                .lp-page button:focus-visible,
+                .lp-page select:focus-visible,
+                .lp-page textarea:focus-visible,
+                .lp-page input:focus-visible,
+                .lp-page summary:focus-visible,
+                .lp-page [tabindex]:not([tabindex="-1"]):focus-visible {
+                    outline: 3px solid #08A1CE !important;
+                    outline-offset: 2px !important;
+                    box-shadow: 0 0 0 5px rgba(8, 161, 206, 0.25);
+                }
+                .lp-skip-link {
+                    position: absolute; left: 8px; top: -48px; z-index: 10000;
+                    background: #204297; color: #fff; padding: 10px 16px;
+                    border-radius: 8px; font-weight: 600; text-decoration: none;
+                }
+                .lp-skip-link:focus { top: 8px; outline: 3px solid #08A1CE; outline-offset: 2px; }
+                #main-content:focus { outline: none; }
                 .lp-topline {
                     height: 4px;
                     width: 100%;
@@ -2205,7 +2256,7 @@ const Landing = () => {
                 .lp2-foot { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 40px; padding-bottom: 40px; }
                 .lp2-foot img { height: 40px; border-radius: 8px; margin-bottom: 14px; }
                 .lp2-foot p { margin: 0; line-height: 1.7; max-width: 26em; }
-                .lp2-foot h4 { color: #fff; font-family: 'Sora', sans-serif; font-size: 15px; margin: 0 0 14px; }
+                .lp2-foot h3 { color: #fff; font-family: 'Sora', sans-serif; font-size: 15px; margin: 0 0 14px; }
                 .lp2-foot button, .lp-footer a { background: none; border: none; padding: 0; font: inherit; color: #8FA3C4; text-decoration: none; cursor: pointer; display: flex; align-items: center; min-height: 36px; text-align: left; }
                 .lp2-foot button:hover, .lp-footer a:hover { color: #fff; }
                 .lp2-foot-bar { max-width: 1120px; margin: 0 auto; border-top: 1px solid #1E2A47; padding: 14px 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }
@@ -2874,13 +2925,16 @@ const Landing = () => {
 
                 /* Footer */
                 .lp-light .lp-footer { background: var(--lp-bg); color: var(--lp-muted); border-top: 1px solid var(--lp-border); }
-                .lp-light .lp2-foot h4 { color: var(--lp-ink); }
+                .lp-light .lp2-foot h3 { color: var(--lp-ink); }
                 .lp-light .lp2-foot button, .lp-light .lp-footer a { color: var(--lp-muted); }
                 .lp-light .lp2-foot button:hover, .lp-light .lp-footer a:hover { color: var(--lp-blue); }
                 .lp-light .lp2-foot-bar { border-top-color: var(--lp-border); }
                 .lp-light .lp-footer-social a { border-color: #CBD5E1; }
             `}</style>
 
+            <a href="#main-content" className="lp-skip-link">
+                Skip to content
+            </a>
             <div className="lp-topline" />
 
             {/* ---------- Nav ---------- */}
@@ -2888,7 +2942,7 @@ const Landing = () => {
                 <div className="lp-nav-brand">
                     <img src="/Allookate.png" alt="Alookate" className="lp-nav-logo" />
                 </div>
-                <nav className="lp-nav-links">
+                <nav className="lp-nav-links" aria-label="Main">
                     <a
                         href="#features"
                         className="lp-nav-link"
@@ -2914,8 +2968,7 @@ const Landing = () => {
                         className="lp-nav-link"
                         onClick={(e) => {
                             e.preventDefault();
-                            setMenuOpen(false);
-                            setScreensOpen(true);
+                            openScreens();
                         }}
                     >
                         A Look Inside
@@ -2936,6 +2989,8 @@ const Landing = () => {
                         className="lp-burger"
                         onClick={() => setMenuOpen((v) => !v)}
                         aria-label="Toggle menu"
+                        aria-expanded={menuOpen}
+                        aria-controls="mobile-menu"
                     >
                         <i className={`ti ${menuOpen ? "ti-x" : "ti-menu-2"}`} />
                     </button>
@@ -2944,7 +2999,11 @@ const Landing = () => {
             {/* Reserves the space the now-fixed nav used to occupy in
                 normal flow — see .lp-nav-spacer above. */}
             <div className="lp-nav-spacer" aria-hidden="true" />
-            <div className={`lp-mobile-panel${menuOpen ? " open" : ""}`}>
+            <nav
+                id="mobile-menu"
+                aria-label="Mobile menu"
+                className={`lp-mobile-panel${menuOpen ? " open" : ""}`}
+            >
                 <a
                     href="#features"
                     onClick={(e) => {
@@ -2967,8 +3026,7 @@ const Landing = () => {
                     href="#screens"
                     onClick={(e) => {
                         e.preventDefault();
-                        setMenuOpen(false);
-                        setScreensOpen(true);
+                        openScreens();
                     }}
                 >
                     A Look Inside
@@ -2998,405 +3056,418 @@ const Landing = () => {
                         Login
                     </button>
                 </div>
-            </div>
+            </nav>
 
-            {/* ---------- Hero ---------- */}
-            <section id="overview" className="lp-hero">
-                <div className="lp-hero-art" aria-hidden="true">
-                    <div className="lp-hero-orbit" />
-                    <div className="lp-hero-shape s1" />
-                    <div className="lp-hero-shape s2" />
-                    <div className="lp-hero-shape s3" />
-                    <div className="lp-hero-ribbons">
-                        <svg
-                            viewBox="0 0 1600 500"
-                            preserveAspectRatio="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                        >
-                            <defs>
-                                <linearGradient id="lpBlueGrad" x1="0" y1="0" x2="1" y2="1">
-                                    <stop stopColor="#071D72" stopOpacity=".05" />
-                                    <stop offset=".5" stopColor="#174BFF" stopOpacity=".8" />
-                                    <stop offset="1" stopColor="#008CFF" stopOpacity=".3" />
-                                </linearGradient>
-                                <linearGradient id="lpCyanGrad" x1="0" y1="0" x2="1" y2="0">
-                                    <stop stopColor="#00C8FF" stopOpacity=".05" />
-                                    <stop offset=".55" stopColor="#06DFFF" stopOpacity=".6" />
-                                    <stop offset="1" stopColor="#00BFFF" stopOpacity=".15" />
-                                </linearGradient>
-                                <linearGradient id="lpTealGrad" x1="0" y1="0" x2="1" y2="0">
-                                    <stop stopColor="#007DFF" stopOpacity=".1" />
-                                    <stop offset=".55" stopColor="#00FFD0" stopOpacity=".8" />
-                                    <stop offset="1" stopColor="#24A8FF" stopOpacity=".1" />
-                                </linearGradient>
-                                <linearGradient id="lpLineGrad" x1="0" y1="0" x2="1" y2="0">
-                                    <stop stopColor="#0678FF" stopOpacity=".05" />
-                                    <stop offset=".45" stopColor="#00DFFF" />
-                                    <stop offset=".75" stopColor="#25FFE1" />
-                                    <stop offset="1" stopColor="#087DFF" />
-                                </linearGradient>
-                            </defs>
-                            <path
-                                className="lp-wave-blue"
-                                d="M0 210 C220 120 340 440 610 365 S1020 90 1280 150 S1480 300 1600 235 L1600 500 L0 500 Z"
-                            />
-                            <path
-                                className="lp-wave-cyan"
-                                d="M0 340 C260 230 400 490 690 390 S1050 175 1290 250 S1500 380 1600 320 L1600 500 L0 500 Z"
-                            />
-                            <path
-                                className="lp-wave-teal"
-                                d="M0 430 C230 320 420 490 680 430 S1070 280 1280 335 S1490 455 1600 400 L1600 500 L0 500 Z"
-                            />
-                            <path
-                                className="lp-wave-line"
-                                d="M0 350 C250 200 420 465 680 385 S1060 145 1320 240 S1490 340 1600 290"
-                            />
-                            <path
-                                className="lp-wave-line"
-                                d="M0 450 C260 330 420 500 720 425 S1120 255 1350 325 S1500 415 1600 375"
-                                style={{ animationDelay: "-4s", opacity: 0.6 }}
-                            />
-                        </svg>
-                    </div>
-                </div>
-
-                <span className="lp-particle p1" />
-                <span className="lp-particle p2" />
-                <span className="lp-particle p3" />
-                <span className="lp-particle p4" />
-
-                <div className="lp-hero-left">
-                    <div className="lp-hero-icon-badge">
-                        <i className="ti ti-layout-grid" />
-                    </div>
-                    <span className="lp-eyebrow">
-                        <i className="ti ti-bolt" /> Built for real-time allocation
-                    </span>
-                    <h1 className="lp-hero-title">
-                        Smart Workforce.
-                        <br />
-                        <span>Better Allocation.</span>
-                    </h1>
-                    <p className="lp-hero-subtitle">
-                        OSOI Allookate assigns daily work to the right person, automatically.
-                        Managers set the rules — time of day, department, or task type — and the
-                        system handles the rest.
-                    </p>
-                    <div className="lp-hero-ctas">
-                        <button className="lp-btn-primary" onClick={() => setPricingOpen(true)}>
-                            Get Started
-                        </button>
-                        <button className="lp-btn-secondary" onClick={() => setPricingOpen(true)}>
-                            View Plans
-                        </button>
-                    </div>
-                    <div className="lp-hero-pills">
-                        <span className="lp-hero-pill">
-                            <i className="ti ti-shield-check" /> Secure &amp; Reliable
-                        </span>
-                        <span className="lp-hero-pill">
-                            <i className="ti ti-chart-arrows" /> Scalable for Growth
-                        </span>
-                        <span className="lp-hero-pill">
-                            <i className="ti ti-mood-smile" /> Easy to Use
-                        </span>
-                    </div>
-                </div>
-
-                <div className="lp-hero-right">
-                    <div className="lp-mock-wrap">
-                        <div className="lp-float-card fc1">
-                            <i className="ti ti-check" /> Task Completed
+            <main id="main-content" tabIndex={-1}>
+                {/* ---------- Hero ---------- */}
+                <section id="overview" className="lp-hero">
+                    <div className="lp-hero-art" aria-hidden="true">
+                        <div className="lp-hero-orbit" />
+                        <div className="lp-hero-shape s1" />
+                        <div className="lp-hero-shape s2" />
+                        <div className="lp-hero-shape s3" />
+                        <div className="lp-hero-ribbons">
+                            <svg
+                                viewBox="0 0 1600 500"
+                                preserveAspectRatio="none"
+                                xmlns="http://www.w3.org/2000/svg"
+                            >
+                                <defs>
+                                    <linearGradient id="lpBlueGrad" x1="0" y1="0" x2="1" y2="1">
+                                        <stop stopColor="#071D72" stopOpacity=".05" />
+                                        <stop offset=".5" stopColor="#174BFF" stopOpacity=".8" />
+                                        <stop offset="1" stopColor="#008CFF" stopOpacity=".3" />
+                                    </linearGradient>
+                                    <linearGradient id="lpCyanGrad" x1="0" y1="0" x2="1" y2="0">
+                                        <stop stopColor="#00C8FF" stopOpacity=".05" />
+                                        <stop offset=".55" stopColor="#06DFFF" stopOpacity=".6" />
+                                        <stop offset="1" stopColor="#00BFFF" stopOpacity=".15" />
+                                    </linearGradient>
+                                    <linearGradient id="lpTealGrad" x1="0" y1="0" x2="1" y2="0">
+                                        <stop stopColor="#007DFF" stopOpacity=".1" />
+                                        <stop offset=".55" stopColor="#00FFD0" stopOpacity=".8" />
+                                        <stop offset="1" stopColor="#24A8FF" stopOpacity=".1" />
+                                    </linearGradient>
+                                    <linearGradient id="lpLineGrad" x1="0" y1="0" x2="1" y2="0">
+                                        <stop stopColor="#0678FF" stopOpacity=".05" />
+                                        <stop offset=".45" stopColor="#00DFFF" />
+                                        <stop offset=".75" stopColor="#25FFE1" />
+                                        <stop offset="1" stopColor="#087DFF" />
+                                    </linearGradient>
+                                </defs>
+                                <path
+                                    className="lp-wave-blue"
+                                    d="M0 210 C220 120 340 440 610 365 S1020 90 1280 150 S1480 300 1600 235 L1600 500 L0 500 Z"
+                                />
+                                <path
+                                    className="lp-wave-cyan"
+                                    d="M0 340 C260 230 400 490 690 390 S1050 175 1290 250 S1500 380 1600 320 L1600 500 L0 500 Z"
+                                />
+                                <path
+                                    className="lp-wave-teal"
+                                    d="M0 430 C230 320 420 490 680 430 S1070 280 1280 335 S1490 455 1600 400 L1600 500 L0 500 Z"
+                                />
+                                <path
+                                    className="lp-wave-line"
+                                    d="M0 350 C250 200 420 465 680 385 S1060 145 1320 240 S1490 340 1600 290"
+                                />
+                                <path
+                                    className="lp-wave-line"
+                                    d="M0 450 C260 330 420 500 720 425 S1120 255 1350 325 S1500 415 1600 375"
+                                    style={{ animationDelay: "-4s", opacity: 0.6 }}
+                                />
+                            </svg>
                         </div>
+                    </div>
 
-                        <div className="lp-mock-card">
-                            <div className="lp-mock-header">
-                                <span className="lp-mock-dot" />
-                                <span style={{ fontSize: fontSize.sm, opacity: 0.7 }}>
-                                    Dashboard
+                    <span className="lp-particle p1" />
+                    <span className="lp-particle p2" />
+                    <span className="lp-particle p3" />
+                    <span className="lp-particle p4" />
+
+                    <div className="lp-hero-left">
+                        <div className="lp-hero-icon-badge">
+                            <i className="ti ti-layout-grid" />
+                        </div>
+                        <span className="lp-eyebrow">
+                            <i className="ti ti-bolt" /> Built for real-time allocation
+                        </span>
+                        <h1 className="lp-hero-title">
+                            Smart Workforce.
+                            <br />
+                            <span>Better Allocation.</span>
+                        </h1>
+                        <p className="lp-hero-subtitle">
+                            OSOI Allookate assigns daily work to the right person, automatically.
+                            Managers set the rules — time of day, department, or task type — and the
+                            system handles the rest.
+                        </p>
+                        <div className="lp-hero-ctas">
+                            <button className="lp-btn-primary" onClick={() => setPricingOpen(true)}>
+                                Get Started
+                            </button>
+                            <button
+                                className="lp-btn-secondary"
+                                onClick={() => setPricingOpen(true)}
+                            >
+                                View Plans
+                            </button>
+                        </div>
+                        <div className="lp-hero-pills">
+                            <span className="lp-hero-pill">
+                                <i className="ti ti-shield-check" /> Secure &amp; Reliable
+                            </span>
+                            <span className="lp-hero-pill">
+                                <i className="ti ti-chart-arrows" /> Scalable for Growth
+                            </span>
+                            <span className="lp-hero-pill">
+                                <i className="ti ti-mood-smile" /> Easy to Use
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="lp-hero-right">
+                        <div className="lp-mock-wrap">
+                            <div className="lp-float-card fc1">
+                                <i className="ti ti-check" /> Task Completed
+                            </div>
+
+                            <div className="lp-mock-card">
+                                <div className="lp-mock-header">
+                                    <span className="lp-mock-dot" />
+                                    <span style={{ fontSize: fontSize.sm, opacity: 0.7 }}>
+                                        Dashboard
+                                    </span>
+                                </div>
+                                <div className="lp-mock-stats-row">
+                                    <div className="lp-mock-stat">
+                                        <div className="lp-mock-stat-num">24</div>
+                                        <div className="lp-mock-stat-label">Active Employees</div>
+                                    </div>
+                                    <div className="lp-mock-stat">
+                                        <div className="lp-mock-stat-num">128</div>
+                                        <div className="lp-mock-stat-label">Tasks Assigned</div>
+                                    </div>
+                                    <div className="lp-mock-stat">
+                                        <div className="lp-mock-stat-num">16</div>
+                                        <div className="lp-mock-stat-label">Projects</div>
+                                    </div>
+                                </div>
+                                <div className="lp-mock-bars">
+                                    {/* [h1, h2, h3, h4, seconds per loop] — heights in % */}
+                                    {[
+                                        [60, 85, 35, 70, 4.2],
+                                        [90, 45, 80, 100, 5.1],
+                                        [40, 70, 95, 55, 3.8],
+                                        [75, 100, 50, 85, 4.7],
+                                        [55, 30, 75, 95, 5.4],
+                                        [100, 60, 85, 40, 4.0],
+                                        [35, 65, 25, 80, 4.9],
+                                    ].map(([h1, h2, h3, h4, dur], i) => (
+                                        <div
+                                            key={i}
+                                            className="lp-mock-bar"
+                                            style={
+                                                {
+                                                    height: `${h1}%`,
+                                                    "--h1": `${h1}%`,
+                                                    "--h2": `${h2}%`,
+                                                    "--h3": `${h3}%`,
+                                                    "--h4": `${h4}%`,
+                                                    animationDuration: `${dur}s`,
+                                                    animationDelay: `-${(i * 0.9).toFixed(1)}s`,
+                                                } as CSSProperties
+                                            }
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="lp-float-card fc2">
+                                <span className="lp-avatar-dot" /> Team Synced
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* ---------- Stats band (overlaps hero) ---------- */}
+                <div className="lp2-stats-sec">
+                    <div className="lp2-stats">
+                        {[
+                            ["1 click", "Smart Allocation across everyone marked present"],
+                            [
+                                "6 roles",
+                                "From Global Admin to Team Member, each with its own access",
+                            ],
+                            ["Free demo", "Book a walkthrough on data that looks like yours"],
+                            ["0 installs", "Runs in any browser, on any device"],
+                        ].map(([n, l]) => (
+                            <div key={n} className="lp2-stat">
+                                <div className="lp2-stat-num">{n}</div>
+                                <div className="lp2-stat-label">{l}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                {/* ---------- What is + industries ---------- */}
+                <section id="applications" className="lp-section lp-apps-section">
+                    <div className="lp2-wrap">
+                        <div className="lp2-about">
+                            <div>
+                                <span className="lp-about-tag">
+                                    <i className="ti ti-sparkles" /> What is Allookate
                                 </span>
+                                <h2 className="lp-section-title">
+                                    Daily case work, handed out fairly and tracked end to end.
+                                </h2>
+                                <p>
+                                    Allookate keeps track of your clients, the services you deliver,
+                                    your people and every case that moves between them, then hands
+                                    out today's work to whoever is actually present. No spreadsheet,
+                                    and no single person holding it all together.
+                                </p>
                             </div>
-                            <div className="lp-mock-stats-row">
-                                <div className="lp-mock-stat">
-                                    <div className="lp-mock-stat-num">24</div>
-                                    <div className="lp-mock-stat-label">Active Employees</div>
-                                </div>
-                                <div className="lp-mock-stat">
-                                    <div className="lp-mock-stat-num">128</div>
-                                    <div className="lp-mock-stat-label">Tasks Assigned</div>
-                                </div>
-                                <div className="lp-mock-stat">
-                                    <div className="lp-mock-stat-num">16</div>
-                                    <div className="lp-mock-stat-label">Projects</div>
-                                </div>
-                            </div>
-                            <div className="lp-mock-bars">
-                                {/* [h1, h2, h3, h4, seconds per loop] — heights in % */}
-                                {[
-                                    [60, 85, 35, 70, 4.2],
-                                    [90, 45, 80, 100, 5.1],
-                                    [40, 70, 95, 55, 3.8],
-                                    [75, 100, 50, 85, 4.7],
-                                    [55, 30, 75, 95, 5.4],
-                                    [100, 60, 85, 40, 4.0],
-                                    [35, 65, 25, 80, 4.9],
-                                ].map(([h1, h2, h3, h4, dur], i) => (
+                            <div className="lp2-about-tiles">
+                                {ABOUT_DEFS.map((a) => (
                                     <div
-                                        key={i}
-                                        className="lp-mock-bar"
-                                        style={
-                                            {
-                                                height: `${h1}%`,
-                                                "--h1": `${h1}%`,
-                                                "--h2": `${h2}%`,
-                                                "--h3": `${h3}%`,
-                                                "--h4": `${h4}%`,
-                                                animationDuration: `${dur}s`,
-                                                animationDelay: `-${(i * 0.9).toFixed(1)}s`,
-                                            } as CSSProperties
-                                        }
-                                    />
+                                        key={a.title}
+                                        className="lp2-about-tile"
+                                        style={{ background: a.bg }}
+                                    >
+                                        <i className={`ti ${a.icon}`} style={{ color: a.fg }} />
+                                        <b>{a.title}</b>
+                                        <span>{a.desc}</span>
+                                    </div>
                                 ))}
                             </div>
                         </div>
-
-                        <div className="lp-float-card fc2">
-                            <span className="lp-avatar-dot" /> Team Synced
+                        <h2 className="lp-section-title">Where Allookate delivers results</h2>
+                        <p className="lp-section-subtitle" style={{ marginBottom: 28 }}>
+                            Built for teams that move cases, not tickets, across every kind of
+                            service floor.
+                        </p>
+                        <div className="lp2-marquee">
+                            <div className="lp2-marquee-track">
+                                {[...APPLICATIONS, ...APPLICATIONS].map((a, i) => (
+                                    <span key={a.label + i} className="lp2-pill">
+                                        <i className={`ti ${a.icon}`} />
+                                        {a.label}
+                                    </span>
+                                ))}
+                            </div>
                         </div>
                     </div>
-                </div>
-            </section>
+                </section>
 
-            {/* ---------- Stats band (overlaps hero) ---------- */}
-            <div className="lp2-stats-sec">
-                <div className="lp2-stats">
-                    {[
-                        ["1 click", "Smart Allocation across everyone marked present"],
-                        ["6 roles", "From Global Admin to Team Member, each with its own access"],
-                        ["Free demo", "Book a walkthrough on data that looks like yours"],
-                        ["0 installs", "Runs in any browser, on any device"],
-                    ].map(([n, l]) => (
-                        <div key={n} className="lp2-stat">
-                            <div className="lp2-stat-num">{n}</div>
-                            <div className="lp2-stat-label">{l}</div>
-                        </div>
-                    ))}
-                </div>
-            </div>
-
-            {/* ---------- What is + industries ---------- */}
-            <section id="applications" className="lp-section lp-apps-section">
-                <div className="lp2-wrap">
-                    <div className="lp2-about">
-                        <div>
-                            <span className="lp-about-tag">
-                                <i className="ti ti-sparkles" /> What is Allookate
-                            </span>
-                            <h2 className="lp-section-title">
-                                Daily case work, handed out fairly and tracked end to end.
-                            </h2>
-                            <p>
-                                Allookate keeps track of your clients, the services you deliver,
-                                your people and every case that moves between them, then hands out
-                                today's work to whoever is actually present. No spreadsheet, and no
-                                single person holding it all together.
-                            </p>
-                        </div>
-                        <div className="lp2-about-tiles">
-                            {ABOUT_DEFS.map((a) => (
-                                <div
-                                    key={a.title}
-                                    className="lp2-about-tile"
-                                    style={{ background: a.bg }}
-                                >
-                                    <i className={`ti ${a.icon}`} style={{ color: a.fg }} />
-                                    <b>{a.title}</b>
-                                    <span>{a.desc}</span>
-                                </div>
-                            ))}
+                {/* ---------- Why choose (bento) ---------- */}
+                <section id="features" className="lp-section">
+                    <div className="lp2-wrap">
+                        <h2 className="lp-section-title">Why choose Workforce Allocation?</h2>
+                        <p className="lp-section-subtitle">
+                            The right people on the right work, with security and control built in.
+                        </p>
+                        <div className="lp2-bento">
+                            {FEATURES.map((f, i) => {
+                                const variant =
+                                    i === 0
+                                        ? "wide dark"
+                                        : i === 5
+                                          ? "wide tint"
+                                          : i >= 6
+                                            ? "wide"
+                                            : "";
+                                return (
+                                    <div key={f.title} className={`lp2-bento-card ${variant}`}>
+                                        <div className="lp2-bento-icon">
+                                            <i className={`ti ${f.icon}`} />
+                                        </div>
+                                        <h3>{f.title}</h3>
+                                        <p>{f.desc}</p>
+                                    </div>
+                                );
+                            })}
                         </div>
                     </div>
-                    <h2 className="lp-section-title">Where Allookate delivers results</h2>
-                    <p className="lp-section-subtitle" style={{ marginBottom: 28 }}>
-                        Built for teams that move cases, not tickets, across every kind of service
-                        floor.
-                    </p>
-                    <div className="lp2-marquee">
-                        <div className="lp2-marquee-track">
-                            {[...APPLICATIONS, ...APPLICATIONS].map((a, i) => (
-                                <span key={a.label + i} className="lp2-pill">
-                                    <i className={`ti ${a.icon}`} />
-                                    {a.label}
-                                </span>
-                            ))}
+                </section>
+
+                {/* ---------- Old way vs new way ---------- */}
+                <section id="switch" className="lp-section">
+                    <div className="lp2-wrap">
+                        <h2 className="lp-section-title">
+                            Spreadsheets work, until someone's away
+                        </h2>
+                        <p className="lp-section-subtitle">
+                            Allocation by spreadsheet holds up right until the one person who owns
+                            it takes a day off. Here's what changes when the system owns the job.
+                        </p>
+                        <div className="lp2-vs">
+                            <div className="lp2-vs-card old">
+                                <h3>The usual Monday</h3>
+                                <p className="lp2-vs-sub">Allocation without a system</p>
+                                <ul className="lp2-vs-list">
+                                    {OLD_WAY.map((p, i) => (
+                                        <li key={i}>
+                                            <span className="lp2-vs-mark bad">
+                                                <i className="ti ti-x" />
+                                            </span>
+                                            <span>{p}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <div className="lp2-vs-badge">VS</div>
+                            <div className="lp2-vs-card new">
+                                <h3>The same Monday, on Allookate</h3>
+                                <p className="lp2-vs-sub">What the system takes off your plate</p>
+                                <ul className="lp2-vs-list">
+                                    {NEW_WAY.map((p, i) => (
+                                        <li key={i}>
+                                            <span className="lp2-vs-mark good">
+                                                <i className="ti ti-check" />
+                                            </span>
+                                            <span>{p}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
                         </div>
                     </div>
-                </div>
-            </section>
+                </section>
 
-            {/* ---------- Why choose (bento) ---------- */}
-            <section id="features" className="lp-section">
-                <div className="lp2-wrap">
-                    <h2 className="lp-section-title">Why choose Workforce Allocation?</h2>
-                    <p className="lp-section-subtitle">
-                        The right people on the right work, with security and control built in.
-                    </p>
-                    <div className="lp2-bento">
-                        {FEATURES.map((f, i) => {
-                            const variant =
-                                i === 0
-                                    ? "wide dark"
-                                    : i === 5
-                                      ? "wide tint"
-                                      : i >= 6
-                                        ? "wide"
-                                        : "";
-                            return (
-                                <div key={f.title} className={`lp2-bento-card ${variant}`}>
-                                    <div className="lp2-bento-icon">
+                {/* ---------- Everything the day needs ---------- */}
+                <section id="everything" className="lp-section lp-everything-section">
+                    <div className="lp2-wrap">
+                        <h2 className="lp-section-title">Everything the day needs</h2>
+                        <p className="lp-section-subtitle">
+                            The small things that decide whether a system is still used after week
+                            two.
+                        </p>
+                        <div className="lp2-grid3">
+                            {EVERYTHING.map((f) => (
+                                <div key={f.title} className="lp2-card">
+                                    <div className="lp2-card-icon">
                                         <i className={`ti ${f.icon}`} />
                                     </div>
                                     <h3>{f.title}</h3>
                                     <p>{f.desc}</p>
                                 </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            </section>
-
-            {/* ---------- Old way vs new way ---------- */}
-            <section id="switch" className="lp-section">
-                <div className="lp2-wrap">
-                    <h2 className="lp-section-title">Spreadsheets work, until someone's away</h2>
-                    <p className="lp-section-subtitle">
-                        Allocation by spreadsheet holds up right until the one person who owns it
-                        takes a day off. Here's what changes when the system owns the job.
-                    </p>
-                    <div className="lp2-vs">
-                        <div className="lp2-vs-card old">
-                            <h3>The usual Monday</h3>
-                            <p className="lp2-vs-sub">Allocation without a system</p>
-                            <ul className="lp2-vs-list">
-                                {OLD_WAY.map((p, i) => (
-                                    <li key={i}>
-                                        <span className="lp2-vs-mark bad">
-                                            <i className="ti ti-x" />
-                                        </span>
-                                        <span>{p}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                        </div>
-                        <div className="lp2-vs-badge">VS</div>
-                        <div className="lp2-vs-card new">
-                            <h3>The same Monday, on Allookate</h3>
-                            <p className="lp2-vs-sub">What the system takes off your plate</p>
-                            <ul className="lp2-vs-list">
-                                {NEW_WAY.map((p, i) => (
-                                    <li key={i}>
-                                        <span className="lp2-vs-mark good">
-                                            <i className="ti ti-check" />
-                                        </span>
-                                        <span>{p}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            {/* ---------- Everything the day needs ---------- */}
-            <section className="lp-section lp-everything-section">
-                <div className="lp2-wrap">
-                    <h2 className="lp-section-title">Everything the day needs</h2>
-                    <p className="lp-section-subtitle">
-                        The small things that decide whether a system is still used after week two.
-                    </p>
-                    <div className="lp2-grid3">
-                        {EVERYTHING.map((f) => (
-                            <div key={f.title} className="lp2-card">
-                                <div className="lp2-card-icon">
-                                    <i className={`ti ${f.icon}`} />
-                                </div>
-                                <h3>{f.title}</h3>
-                                <p>{f.desc}</p>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            </section>
-
-            {/* ---------- How it works ---------- */}
-            <section className="lp-section lp-how-section">
-                <div className="lp2-wrap">
-                    <h2 className="lp-section-title">How it works, in four moves</h2>
-                    <p className="lp-section-subtitle">
-                        Set up once, then repeat three steps every working day.
-                    </p>
-                    <div className="lp2-steps">
-                        {STEPS.map((s, i) => (
-                            <div key={s.title} className="lp2-step">
-                                <div className="lp2-step-num">{i + 1}</div>
-                                <h3>{s.title}</h3>
-                                <p>{s.desc}</p>
-                                <div className="lp2-tags">
-                                    {s.tags.map((t) => (
-                                        <span key={t} className="lp2-tag">
-                                            {t}
-                                        </span>
-                                    ))}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            </section>
-
-            {/* ---------- Bottom CTA ---------- */}
-            <section id="demo" className="lp-section lp-cta-section">
-                <div className="lp2-wrap">
-                    <div className="lp2-cta">
-                        <div className="lp-hero-glow g1" style={{ top: -140, right: -80 }} />
-                        <div className="lp-hero-glow g2" style={{ bottom: -160, left: -100 }} />
-                        <div className="lp2-cta-left">
-                            <h2 className="lp-cta-title">See it run on your own working day.</h2>
-                            <p className="lp-cta-desc">
-                                Tell us how many people you allocate to and which services you run.
-                                We'll set up a walkthrough on data that looks like yours.
-                            </p>
-                            <div className="lp-cta-actions">
-                                <button
-                                    className="lp-cta-btn-primary"
-                                    onClick={() => setDemoOpen(true)}
-                                >
-                                    Book a demo <i className="ti ti-arrow-right" />
-                                </button>
-                                <button
-                                    className="lp-cta-btn-secondary"
-                                    onClick={() => scrollTo("overview")}
-                                >
-                                    Back to the top
-                                </button>
-                            </div>
-                        </div>
-                        <ul className="lp2-cta-list">
-                            {[
-                                "A walkthrough on data that looks like yours",
-                                "You'll know inside half an hour whether it fits",
-                                "Free plan available, no setup fee",
-                            ].map((t) => (
-                                <li key={t}>
-                                    <i className="ti ti-circle-check" />
-                                    {t}
-                                </li>
                             ))}
-                        </ul>
+                        </div>
                     </div>
-                </div>
-            </section>
+                </section>
+
+                {/* ---------- How it works ---------- */}
+                <section className="lp-section lp-how-section">
+                    <div className="lp2-wrap">
+                        <h2 className="lp-section-title">How it works, in four moves</h2>
+                        <p className="lp-section-subtitle">
+                            Set up once, then repeat three steps every working day.
+                        </p>
+                        <div className="lp2-steps">
+                            {STEPS.map((s, i) => (
+                                <div key={s.title} className="lp2-step">
+                                    <div className="lp2-step-num">{i + 1}</div>
+                                    <h3>{s.title}</h3>
+                                    <p>{s.desc}</p>
+                                    <div className="lp2-tags">
+                                        {s.tags.map((t) => (
+                                            <span key={t} className="lp2-tag">
+                                                {t}
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </section>
+
+                {/* ---------- Bottom CTA ---------- */}
+                <section id="demo" className="lp-section lp-cta-section">
+                    <div className="lp2-wrap">
+                        <div className="lp2-cta">
+                            <div className="lp-hero-glow g1" style={{ top: -140, right: -80 }} />
+                            <div className="lp-hero-glow g2" style={{ bottom: -160, left: -100 }} />
+                            <div className="lp2-cta-left">
+                                <h2 className="lp-cta-title">
+                                    See it run on your own working day.
+                                </h2>
+                                <p className="lp-cta-desc">
+                                    Tell us how many people you allocate to and which services you
+                                    run. We'll set up a walkthrough on data that looks like yours.
+                                </p>
+                                <div className="lp-cta-actions">
+                                    <button
+                                        className="lp-cta-btn-primary"
+                                        onClick={() => setDemoOpen(true)}
+                                    >
+                                        Book a demo <i className="ti ti-arrow-right" />
+                                    </button>
+                                    <button
+                                        className="lp-cta-btn-secondary"
+                                        onClick={() => scrollTo("overview")}
+                                    >
+                                        Back to the top
+                                    </button>
+                                </div>
+                            </div>
+                            <ul className="lp2-cta-list">
+                                {[
+                                    "A walkthrough on data that looks like yours",
+                                    "You'll know inside half an hour whether it fits",
+                                    "Free plan available, no setup fee",
+                                ].map((t) => (
+                                    <li key={t}>
+                                        <i className="ti ti-circle-check" />
+                                        {t}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    </div>
+                </section>
+            </main>
 
             {/* ---------- Footer ---------- */}
             <footer className="lp-footer">
@@ -3409,13 +3480,13 @@ const Landing = () => {
                         </p>
                     </div>
                     <div>
-                        <h4>Explore</h4>
+                        <h3>Explore</h3>
                         <button onClick={() => scrollTo("features")}>Why Allookate</button>
                         <button onClick={() => scrollTo("switch")}>Spreadsheet vs system</button>
-                        <button onClick={() => setScreensOpen(true)}>A look inside</button>
+                        <button onClick={openScreens}>A look inside</button>
                     </div>
                     <div>
-                        <h4>Get started</h4>
+                        <h3>Get started</h3>
                         <button onClick={() => setPricingOpen(true)}>Plans and pricing</button>
                         <button onClick={() => setDemoOpen(true)}>Book a demo</button>
                         <button onClick={() => navigate("/login")}>Log in</button>

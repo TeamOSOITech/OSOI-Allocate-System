@@ -61,6 +61,7 @@ export function useCollarMode() {
     const canToggle =
         Boolean(user?.role) &&
         user?.role !== "TEAM_MEMBER" &&
+        user?.role !== "HR" &&
         user?.role !== "CLIENT" &&
         user?.role !== "OPS_MANAGER";
     const mode: CollarMode = canToggle ? (ctx.stored ?? own) : own;

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fontSize, fontWeight, radius } from "../../styles/theme";
 import type { CSSProperties } from "react";
 import { authFetch } from "../../utils/authFetch";
@@ -161,6 +161,47 @@ function initials(name: string) {
 type Employee = { id: string; name: string; employeeCode: string | null };
 type Status = "PRESENT" | "ABSENT" | "LEAVE";
 
+// Punches from the eSSL biometric machine (GET /api/attendance/live)
+type LiveRow = {
+    employeeId: string;
+    firstIn: string | null;
+    lastOut: string | null;
+    punchCount: number;
+    inside: boolean;
+};
+type Device = {
+    id: string;
+    serialNumber: string;
+    name: string | null;
+    lastSeenAt: string | null;
+    lastPunchAt: string | null;
+};
+
+const LIVE_POLL_MS = 30_000; // how often the page re-reads the machine's punches
+const MACHINE_ONLINE_MS = 5 * 60_000; // machine polls every ~30s; 5 min silent = offline
+
+function fmtTime(iso: string | null) {
+    if (!iso) return "—";
+    return new Date(iso).toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: "Asia/Kolkata",
+    });
+}
+function fmtDuration(ms: number) {
+    const mins = Math.max(0, Math.floor(ms / 60000));
+    return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
+}
+function ago(iso: string | null, now: number) {
+    if (!iso) return "never";
+    const secs = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 1000));
+    if (secs < 60) return "just now";
+    if (secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+    if (secs < 86400) return `${Math.floor(secs / 3600)} h ago`;
+    return `${Math.floor(secs / 86400)} d ago`;
+}
+
 const STATUS_OPTIONS: { value: Status; label: string; color: string; icon: typeof UserCheck2 }[] = [
     { value: "PRESENT", label: "Present", color: BRAND.green, icon: UserCheck2 },
     { value: "ABSENT", label: "Absent", color: BRAND.red, icon: UserX },
@@ -176,6 +217,50 @@ export default function Attendance() {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
+    const [liveByEmployee, setLiveByEmployee] = useState<Record<string, LiveRow>>({});
+    const [devices, setDevices] = useState<Device[]>([]);
+    const [unmatchedIds, setUnmatchedIds] = useState<string[]>([]);
+    const [now, setNow] = useState(Date.now());
+    // employees whose status the user changed by hand and has not saved yet —
+    // the live refresh must never overwrite those.
+    const dirtyRef = useRef<Set<string>>(new Set());
+
+    // Re-read punches + saved statuses from the server (the machine auto-marks
+    // PRESENT on the first punch). Safe to call repeatedly.
+    const refreshLive = useCallback(async () => {
+        try {
+            const [liveRes, attRes, devRes] = await Promise.all([
+                authFetch(`${API_BASE}/api/attendance/live?date=${date}`),
+                authFetch(`${API_BASE}/api/attendance?date=${date}`),
+                authFetch(`${API_BASE}/api/attendance/devices`),
+            ]);
+            const liveJson = await liveRes.json().catch(() => null);
+            const attJson = await attRes.json().catch(() => null);
+            const devJson = await devRes.json().catch(() => null);
+
+            if (liveRes.ok && liveJson?.success) {
+                const map: Record<string, LiveRow> = {};
+                for (const r of liveJson.data as LiveRow[]) map[r.employeeId] = r;
+                setLiveByEmployee(map);
+                setUnmatchedIds(liveJson.unmatchedUserIds || []);
+            }
+            if (devRes.ok && devJson?.success) setDevices(devJson.data);
+            if (attRes.ok && attJson?.success) {
+                setStatusByEmployee((prev) => {
+                    const next = { ...prev };
+                    for (const row of attJson.data) {
+                        if (!dirtyRef.current.has(row.employeeId)) {
+                            next[row.employeeId] = row.status;
+                        }
+                    }
+                    return next;
+                });
+            }
+            setNow(Date.now());
+        } catch {
+            /* a failed background refresh is not worth an error banner */
+        }
+    }, [date]);
 
     const loadData = async () => {
         setLoading(true);
@@ -210,23 +295,43 @@ export default function Attendance() {
     };
 
     useEffect(() => {
-        loadData();
+        loadData().then(refreshLive);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // Live: poll while the tab is visible.
+    useEffect(() => {
+        const id = window.setInterval(() => {
+            if (document.visibilityState === "visible") refreshLive();
+        }, LIVE_POLL_MS);
+        return () => window.clearInterval(id);
+    }, [refreshLive]);
+
     const counts = useMemo(() => {
-        const c = { PRESENT: 0, ABSENT: 0, LEAVE: 0, unmarked: 0 };
+        const c = { PRESENT: 0, ABSENT: 0, LEAVE: 0, unmarked: 0, inOffice: 0 };
         for (const emp of employees) {
             const s = statusByEmployee[emp.id];
             if (s) c[s]++;
             else c.unmarked++;
+            if (liveByEmployee[emp.id]?.inside) c.inOffice++;
         }
         return c;
-    }, [employees, statusByEmployee]);
+    }, [employees, statusByEmployee, liveByEmployee]);
+
+    const machineOnline = devices.some(
+        (d) => d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < MACHINE_ONLINE_MS
+    );
+    const lastSeen = devices.reduce<string | null>(
+        (best, d) => (d.lastSeenAt && (!best || d.lastSeenAt > best) ? d.lastSeenAt : best),
+        null
+    );
 
     const markAll = (status: Status) => {
         const next: Record<string, Status> = {};
-        for (const emp of employees) next[emp.id] = status;
+        for (const emp of employees) {
+            next[emp.id] = status;
+            dirtyRef.current.add(emp.id);
+        }
         setStatusByEmployee(next);
     };
 
@@ -252,6 +357,7 @@ export default function Attendance() {
             const json = await res.json();
             if (!res.ok || !json.success)
                 throw new Error(json.message || "Failed to save attendance");
+            dirtyRef.current.clear();
             setSuccess(`Attendance saved for ${records.length} employee(s).`);
         } catch (err: any) {
             setError(err.message || "Failed to save attendance");
@@ -276,9 +382,37 @@ export default function Attendance() {
                         <span>{date}</span>
                         <ChevronDown size={14} color="#9ca3af" />
                     </div>
+                    <div
+                        style={{
+                            ...styles.dateBadge,
+                            color: machineOnline ? BRAND.green : "#6b7280",
+                            borderColor: machineOnline ? withAlpha(BRAND.green, 0.4) : "#e5e7eb",
+                        }}
+                        title={devices
+                            .map((d) => `${d.name || d.serialNumber}: ${ago(d.lastSeenAt, now)}`)
+                            .join("\n")}
+                    >
+                        <span
+                            style={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: "50%",
+                                background: machineOnline ? BRAND.green : "#9ca3af",
+                            }}
+                        />
+                        <span>
+                            {devices.length === 0
+                                ? "No machine registered"
+                                : machineOnline
+                                  ? `Machine live · ${ago(lastSeen, now)}`
+                                  : `Machine offline · ${ago(lastSeen, now)}`}
+                        </span>
+                    </div>
                     <button
                         style={styles.refreshBtn}
-                        onClick={loadData}
+                        onClick={() => {
+                            loadData().then(refreshLive);
+                        }}
                         disabled={loading}
                         aria-label="Refresh"
                     >
@@ -290,6 +424,13 @@ export default function Attendance() {
 
             {error && <div style={styles.errorBanner}>{error}</div>}
             {success && <div style={styles.successBanner}>{success}</div>}
+            {unmatchedIds.length > 0 && (
+                <div style={styles.errorBanner}>
+                    Machine punches from user id {unmatchedIds.slice(0, 8).join(", ")}
+                    {unmatchedIds.length > 8 ? "…" : ""} don't match any Employee ID. Set the
+                    employee's Employee ID to the same number enrolled on the machine.
+                </div>
+            )}
 
             <div style={isMobile ? styles.summaryRowMobile : styles.summaryRow}>
                 <SummaryChip
@@ -300,6 +441,12 @@ export default function Attendance() {
                 />
                 <SummaryChip icon={UserX} label="Absent" value={counts.ABSENT} color={BRAND.red} />
                 <SummaryChip icon={Clock} label="Leave" value={counts.LEAVE} color={BRAND.amber} />
+                <SummaryChip
+                    icon={UserCheck2}
+                    label="In office now"
+                    value={counts.inOffice}
+                    color={BRAND.blue}
+                />
                 <SummaryChip
                     icon={HelpCircle}
                     label="Unmarked"
@@ -350,15 +497,18 @@ export default function Attendance() {
                                     <div style={{ ...styles.avatar, background: bg, color: fg }}>
                                         {initials(emp.name)}
                                     </div>
-                                    <span style={styles.empName}>
-                                        {emp.name}
-                                        {emp.employeeCode ? (
-                                            <span style={styles.empCode}>
-                                                {" "}
-                                                ({emp.employeeCode})
-                                            </span>
-                                        ) : null}
-                                    </span>
+                                    <div>
+                                        <span style={styles.empName}>
+                                            {emp.name}
+                                            {emp.employeeCode ? (
+                                                <span style={styles.empCode}>
+                                                    {" "}
+                                                    ({emp.employeeCode})
+                                                </span>
+                                            ) : null}
+                                        </span>
+                                        <PunchLine live={liveByEmployee[emp.id]} now={now} />
+                                    </div>
                                 </div>
                                 <div style={styles.pillGroup}>
                                     {STATUS_OPTIONS.map((opt) => {
@@ -373,12 +523,13 @@ export default function Attendance() {
                                                     borderColor: active ? opt.color : "#e5e7eb",
                                                     color: active ? "#fff" : opt.color,
                                                 }}
-                                                onClick={() =>
+                                                onClick={() => {
+                                                    dirtyRef.current.add(emp.id);
                                                     setStatusByEmployee((prev) => ({
                                                         ...prev,
                                                         [emp.id]: opt.value,
-                                                    }))
-                                                }
+                                                    }));
+                                                }}
                                             >
                                                 <Icon size={13} />
                                                 {opt.label}
@@ -402,6 +553,32 @@ export default function Attendance() {
                     {saving ? "Saving..." : "Save Attendance"}
                 </button>
             )}
+        </div>
+    );
+}
+
+// "In 09:02 AM · Out 06:10 PM · 9h 08m" (or "In 09:02 AM · working 3h 20m" while inside)
+function PunchLine({ live, now }: { live?: LiveRow; now: number }) {
+    if (!live || !live.firstIn) {
+        return <div style={styles.punchLine}>No punch yet</div>;
+    }
+    const start = new Date(live.firstIn).getTime();
+    const end = live.lastOut ? new Date(live.lastOut).getTime() : now;
+    return (
+        <div style={styles.punchLine}>
+            <span style={{ color: BRAND.green, fontWeight: 600 }}>In {fmtTime(live.firstIn)}</span>
+            {" · "}
+            {live.lastOut ? (
+                <span style={{ color: BRAND.red, fontWeight: 600 }}>
+                    Out {fmtTime(live.lastOut)}
+                </span>
+            ) : (
+                <span>Out —</span>
+            )}
+            {" · "}
+            {live.inside && live.lastOut ? "back in · " : ""}
+            {fmtDuration(end - start)}
+            {live.inside ? " (in office)" : ""}
         </div>
     );
 }
@@ -609,6 +786,7 @@ const styles: Record<string, CSSProperties> = {
     },
     empName: { fontSize: fontSize.md, color: "#1a1a2e", fontWeight: 600 },
     empCode: { color: "#9ca3af", fontWeight: 500 },
+    punchLine: { fontSize: fontSize.sm, color: "#6b7280", marginTop: 2 },
     pillGroup: { display: "flex", gap: 8 },
     pill: {
         display: "flex",

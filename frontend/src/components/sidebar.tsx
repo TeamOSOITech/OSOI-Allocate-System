@@ -20,7 +20,7 @@ type MenuItem = {
 // permission matrix in the backend's src/config/permissions.js.
 const ADMIN_TIER = ["SUPER_ADMIN", "OPS_MANAGER", "AUDIT_MANAGER", "PROCESS_LEAD"];
 const ADMIN_AND_VERTICAL_HEAD = [...ADMIN_TIER, "VERTICAL_HEAD"];
-const EVERYONE = [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER"];
+const EVERYONE = [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER", "HR"];
 // NEW: Super-Admin-only tabs — Dashboard, Daily Work, Today's Allocation,
 // Production Reports, History, Billing, Quality Scores, and Profile are
 // now restricted to SUPER_ADMIN alone (previously visible to some mix of
@@ -42,6 +42,12 @@ const menuItems: MenuItem[] = [
         label: "Home",
         icon: "ti ti-smart-home",
         path: "/report",
+        roles: EVERYONE,
+    },
+    {
+        label: "Leave",
+        icon: "ti ti-calendar-event",
+        path: "/leave",
         roles: EVERYONE,
     },
     // ---- Blue Collar (manpower-based) links: day-to-day first ----
@@ -110,7 +116,7 @@ const menuItems: MenuItem[] = [
         label: "Employee Preview",
         icon: "ti ti-eye",
         path: "/employees",
-        roles: [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER"],
+        roles: [...ADMIN_AND_VERTICAL_HEAD, "TEAM_MEMBER", "HR"],
     },
     {
         label: "Daily Cases",
@@ -217,6 +223,10 @@ const menuItems: MenuItem[] = [
 const pathToLabel: Record<string, string> = {
     "/dashboard": "Dashboard",
     "/report": "Home",
+    // My Attendance has no sidebar link of its own (it opens from a button on
+    // Profile), so keep Profile highlighted while that page is open.
+    "/my-attendance": "Profile",
+    "/leave": "Leave",
     "/services": "Services",
     "/daily-work": "Daily Cases",
     "/production-reports": "Production Reports",

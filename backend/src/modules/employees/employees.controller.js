@@ -25,6 +25,7 @@ const { releaseCasesForEmployee } = require("../servicecases/caseRollover");
 // another Ops Manager record.)
 const ROLE_CHANGE_ASSIGNABLE = {
   SUPER_ADMIN: [
+    "HR",
     "SUPER_ADMIN",
     "OPS_MANAGER",
     "AUDIT_MANAGER",
@@ -200,8 +201,30 @@ async function updateEmployee(req, res) {
   }
   if (body.dateOfBirth !== undefined)
     updatePayload["Date of Birth"] = body.dateOfBirth;
-  if (body.employeeCode !== undefined)
-    updatePayload["Employee ID"] = body.employeeCode;
+  if (body.employeeCode !== undefined) {
+    const code = String(body.employeeCode ?? "").trim();
+    if (code) {
+      // Employee ID must be unique within the organisation (attendance
+      // punches are matched to employees by this code).
+      const { data: clash, error: clashErr } = await supabase
+        .from("user_master")
+        .select('"Auth User Id"')
+        .eq("organization_id", orgId)
+        .eq("Employee ID", code)
+        .neq("Auth User Id", id)
+        .limit(1);
+      if (clashErr) {
+        console.error("Employee ID check failed:", clashErr);
+        return res.status(500).json({ error: "Failed to update employee" });
+      }
+      if (clash && clash.length > 0) {
+        return res.status(409).json({
+          error: `Employee ID "${code}" is already used by another employee.`,
+        });
+      }
+    }
+    updatePayload["Employee ID"] = code || null;
+  }
   // Frontend sends this field as "team" (not "workedInTeams").
   if (body.team !== undefined) updatePayload["Worked In Teams"] = body.team;
 

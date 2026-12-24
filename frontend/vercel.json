@@ -4,7 +4,10 @@
             "source": "/api/:path*",
             "destination": "https://osoi-allocate-system.onrender.com/api/:path*"
         },
-        { "source": "/(.*)", "destination": "/" }
+        {
+            "source": "/(login|register|setup-2fa|forgot-password|reset-password|admin/add-user|approvals|billing|blue/allocate|blue/daily-report|blue/locations|blue/submit|blue/team-view|client-dashboard|client-sharing|clients|daily-work|dashboard|employees|history|production-reports|products|profile|quality-scores|report|services|shared-with-me|subscription|todays-allocation|today's-allocation|today%27s-allocation)",
+            "destination": "/"
+        }
     ],
     "headers": [
         {

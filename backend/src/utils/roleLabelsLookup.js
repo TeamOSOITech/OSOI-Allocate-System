@@ -18,6 +18,7 @@ const DEFAULT_ROLE_LABELS = {
   PROCESS_LEAD: "Process Lead",
   VERTICAL_HEAD: "Vertical Head",
   TEAM_MEMBER: "Team Member",
+  HR: "HR",
 };
 
 // { TEAM_MEMBER: "Employee", ... } - org overrides on top of defaults.
