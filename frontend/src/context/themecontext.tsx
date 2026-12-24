@@ -29,7 +29,7 @@ export const THEMES: Record<ThemeName, ThemePalette> = {
     yellow: { label: "Amber", blue: "#B45309", lightBlue: "#F59E0B", green: "#FBBF24" },
     pink: { label: "Raspberry", blue: "#A00062", lightBlue: "#C8107A", green: "#F859A9" },
     green: { label: "Deep Teal", blue: "#115E59", lightBlue: "#14B8A6", green: "#5EEAD4" },
-    orange: { label: "Sand", blue: "#92400E", lightBlue: "#FBBF24", green: "#E0A458" },
+    orange: { label: "Sand", blue: "#7C6A46", lightBlue: "#C2AE81", green: "#D9CBA3" },
     white: { label: "Blue Gray", blue: "#334155", lightBlue: "#94A3B8", green: "#CBD5E1" },
 };
 
