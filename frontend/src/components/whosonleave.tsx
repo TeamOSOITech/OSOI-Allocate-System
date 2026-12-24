@@ -160,21 +160,21 @@ export default function WhosOnLeave({
             )}
             <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={s.name}>
-                    {r.name}
+                    <span style={s.nameText}>{r.name}</span>
                     {r.isMe && <span style={s.me}>You</span>}
+                    <span
+                        style={{
+                            ...s.session,
+                            // half day alag rang mein, taaki turant dikhe
+                            ...(r.session && r.session !== "FULL"
+                                ? { background: "#FEF3C7", color: "#92400E" }
+                                : {}),
+                        }}
+                    >
+                        {SESSION_LABEL[r.session || "FULL"]}
+                    </span>
                 </div>
                 <div style={s.meta}>{r.designation || r.team || "\u00A0"}</div>
-                <span
-                    style={{
-                        ...s.session,
-                        // half day alag rang mein, taaki turant dikhe
-                        ...(r.session && r.session !== "FULL"
-                            ? { background: "#FEF3C7", color: "#92400E" }
-                            : {}),
-                    }}
-                >
-                    {SESSION_LABEL[r.session || "FULL"]}
-                </span>
             </div>
             <span style={s.datePill}>
                 <i className="ti ti-calendar-event" aria-hidden="true" />
@@ -277,8 +277,8 @@ function getStyles(blue: string, narrow: boolean): Record<string, CSSProperties>
             fontFamily: fontFamily.base,
         },
         session: {
-            display: "inline-block",
-            marginTop: 3,
+            marginLeft: 8,
+            flexShrink: 0,
             padding: "0 7px",
             borderRadius: radius.pill,
             fontSize: 10,
@@ -401,10 +401,16 @@ function getStyles(blue: string, narrow: boolean): Record<string, CSSProperties>
             fontSize: fontSize.md,
             fontWeight: fontWeight.medium,
             color: INK,
+            display: "flex",
+            alignItems: "center",
+            textAlign: "left",
+        },
+        // lamba naam kate, tag hamesha dikhe
+        nameText: {
+            minWidth: 0,
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
-            textAlign: "left",
         },
         me: {
             marginLeft: 8,
