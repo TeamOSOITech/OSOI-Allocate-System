@@ -622,8 +622,15 @@ async function processAddUserRequest(body, requester) {
   } = requester || {};
 
   const email = normalizeEmail(body.email);
-  // only Global Admin may create users on any email domain
-  const anyDomain = requesterRole === "SUPER_ADMIN";
+  // Any email (personal too): Global Admin, or an agent based Team Member.
+  // Agents with a higher role still need a company email.
+  const anyDomain =
+    requesterRole === "SUPER_ADMIN" ||
+    (String(body.collarType || "").toUpperCase() === "BLUE" &&
+      String(body.role || "")
+        .toUpperCase()
+        .trim()
+        .replace(/[\s\-]+/g, "_") === "TEAM_MEMBER");
 
   if (!body.fullName || !email || !body.role) {
     return {
@@ -900,11 +907,13 @@ async function processBulkAddUserRequest(users, requester) {
   }
 
   const creatorDomain = getDomain(requesterEmail);
-  // only Global Admin may create users on any email domain
-  const anyDomain = requesterRole === "SUPER_ADMIN";
-
   for (const rawUser of users) {
     const email = normalizeEmail(rawUser.email);
+    // Any email (personal too): Global Admin, or an agent based Team Member
+    const anyDomain =
+      requesterRole === "SUPER_ADMIN" ||
+      (String(rawUser.collarType || "").toUpperCase() === "BLUE" &&
+        resolveRoleCode(rawUser.role, orgRoleLabels) === "TEAM_MEMBER");
 
     if (!email) {
       results.push({

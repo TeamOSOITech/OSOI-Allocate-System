@@ -89,6 +89,20 @@ function withAlpha(hex: string, alpha: number) {
 // gradient, so the tooltip repaints when the user switches theme color.
 function getGlobalCss(BRAND: { blue: string; lightBlue: string; green: string }) {
     return `
+/* Safari (Mac): dropdown aur date box baaki inputs jitne hi dikhein */
+main select, main input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 40px;
+  line-height: 1.3;
+}
+main select {
+  padding-right: 32px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23555' stroke-width='2'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+}
+main input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .au-tooltip-wrap { position: relative; display: inline-flex; }
 .au-tooltip-wrap .au-tooltip-bubble {
   position: absolute;
@@ -293,6 +307,7 @@ const HR_BULK_COLUMNS: Record<string, keyof HrDetails> = {
     "Driving Licence valid upto": "drivingLicenceValidUpto",
     "Marital Status": "maritalStatus",
     "Marriage Date": "marriageDate",
+    "Disability Type": "disabilityType",
     "Physically Handicapped": "physicallyHandicapped",
     Nationality: "nationality",
     Grade: "grade",
@@ -1009,11 +1024,11 @@ export default function AddUser() {
                         return;
                     }
                 }
-                if (emailProblem(u.email, isGlobalAdmin)) {
+                if (emailProblem(u.email, isGlobalAdmin || collarMode === "BLUE")) {
                     preFailedResults.push({
                         email: u.email,
                         success: false,
-                        message: emailProblem(u.email, isGlobalAdmin),
+                        message: emailProblem(u.email, isGlobalAdmin || collarMode === "BLUE"),
                     });
                     return;
                 }
@@ -1217,7 +1232,7 @@ export default function AddUser() {
             return;
         }
 
-        const emailMsg = emailProblem(formData.email, isGlobalAdmin);
+        const emailMsg = emailProblem(formData.email, isGlobalAdmin || isAgent);
         if (emailMsg) {
             setError(emailMsg);
             return;
@@ -1534,8 +1549,8 @@ export default function AddUser() {
                                             placeholder="e.g. john.doe@infosys.com"
                                         />
                                         <p style={styles.note}>
-                                            {isGlobalAdmin
-                                                ? "You can use an email from any domain"
+                                            {isGlobalAdmin || isAgent
+                                                ? "You can use any email, personal email too"
                                                 : "Use your company email (same domain as yours)"}
                                         </p>
                                     </div>

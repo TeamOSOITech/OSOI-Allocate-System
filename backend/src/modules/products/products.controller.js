@@ -68,6 +68,7 @@ async function attachPendingApprovals(products, organizationId) {
     teams: req.payload?.teams || [],
     is_full_day: req.payload?.is_full_day === true,
     duties: req.payload?.duties || [],
+    logo_url: req.payload?.logo_url || null,
     has_case_number: req.payload?.has_case_number ?? true,
     hidden: false,
     approvalStatus: "PENDING_CREATE",
@@ -169,6 +170,15 @@ const getProductById = async (req, res) => {
 // tags the service — no validation beyond making sure it's an array if
 // present, since the dropdown on the frontend already constrains values
 // to real team names.
+// optional service logo, stored as a small data URL (the browser resizes it)
+const isValidLogo = (v) =>
+  v === undefined ||
+  v === null ||
+  v === "" ||
+  (typeof v === "string" &&
+    v.length <= 60000 &&
+    /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v));
+
 const createProduct = async (req, res) => {
   try {
     const {
@@ -180,7 +190,15 @@ const createProduct = async (req, res) => {
       status,
       is_full_day,
       duties,
+      logo_url,
     } = req.body;
+
+    if (!isValidLogo(logo_url)) {
+      return res.status(400).json({
+        success: false,
+        message: "Logo must be a small PNG, JPG or WebP image.",
+      });
+    }
 
     if (status !== undefined && !["Active", "Inactive"].includes(status)) {
       return res.status(400).json({
@@ -225,6 +243,7 @@ const createProduct = async (req, res) => {
         status,
         is_full_day,
         duties,
+        logo_url,
       },
       req.user.organizationId,
     );
@@ -600,7 +619,15 @@ const updateProduct = async (req, res) => {
       status,
       is_full_day,
       duties,
+      logo_url,
     } = req.body;
+
+    if (!isValidLogo(logo_url)) {
+      return res.status(400).json({
+        success: false,
+        message: "Logo must be a small PNG, JPG or WebP image.",
+      });
+    }
 
     if (status !== undefined && !["Active", "Inactive"].includes(status)) {
       return res.status(400).json({
@@ -640,6 +667,7 @@ const updateProduct = async (req, res) => {
         status,
         is_full_day,
         duties,
+        logo_url,
       },
       req.user.organizationId,
     );

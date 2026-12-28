@@ -112,6 +112,22 @@ const HR_FIELDS = {
     max: 10,
     oneOf: ["Yes", "No"],
   },
+  disabilityType: {
+    column: "disability_type",
+    label: "Disability Type",
+    type: "text",
+    max: 40,
+    oneOf: [
+      "Locomotor",
+      "Visual",
+      "Hearing",
+      "Speech and Language",
+      "Intellectual",
+      "Mental Illness",
+      "Multiple Disabilities",
+      "Other",
+    ],
+  },
   nationality: {
     column: "nationality",
     label: "Nationality",
@@ -208,6 +224,9 @@ function sanitizeHrDetails(raw) {
     }
     clean[def.column] = v;
   }
+
+  // type only makes sense when Physically Handicapped is Yes
+  if (clean.physically_handicapped !== "Yes") delete clean.disability_type;
 
   // Cross-field date sanity
   if (

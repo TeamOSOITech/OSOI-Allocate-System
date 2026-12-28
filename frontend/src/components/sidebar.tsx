@@ -384,6 +384,12 @@ const Sidebar = ({ onLogout }: SidebarProps) => {
                 .app-sidebar-toggle {
                     display: none;
                 }
+                /* MacBook jaisi chhoti height: plant hata kar menu ko jagah */
+                @media (max-height: 820px) {
+                    .app-sidebar-plant {
+                        display: none !important;
+                    }
+                }
                 .app-sidebar-overlay {
                     display: none;
                 }
@@ -484,7 +490,8 @@ const Sidebar = ({ onLogout }: SidebarProps) => {
                         display: "flex",
                         flexDirection: "column",
                         gap: "4px",
-                        overflow: "hidden",
+                        overflowY: "auto",
+                        overflowX: "hidden",
                         minHeight: 0,
                         flex: 1,
                     }}
@@ -649,6 +656,7 @@ const Sidebar = ({ onLogout }: SidebarProps) => {
                     subscription.tsx's canManagePlan), so everyone gets to
                     at least SEE the current plan/pricing from here. */}
                 <div
+                    className="app-sidebar-plant"
                     style={{
                         display: "flex",
                         alignItems: "flex-end",
