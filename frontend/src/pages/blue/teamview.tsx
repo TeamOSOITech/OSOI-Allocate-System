@@ -13,6 +13,9 @@ import { fontSize, fontWeight, radius } from "../../styles/theme";
 import { ui, STATUS_META, useIsMobileBlue } from "./ui";
 
 const API_BASE = import.meta.env.VITE_API_URL;
+import DutyPicker from "./dutypicker";
+import DutyRequests from "./dutyrequests";
+
 const todayYmd = () => {
     const d = new Date();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -42,6 +45,7 @@ type TeamView = {
     locations: Loc[];
     roles?: string[]; // every role with services mapped
     requirements: { team: string; required: number }[];
+    duties?: { employeeId: string; name: string; team: string; locationName: string }[];
 };
 
 const isAway = (s: string) => s === "LEAVE" || s === "ABSENT";
@@ -302,6 +306,7 @@ export default function BlueTeamView() {
     const [locFilter, setLocFilter] = useState("");
     const [search, setSearch] = useState("");
     const [moving, setMoving] = useState<Person | null>(null);
+    const [pickTeam, setPickTeam] = useState("");
     const dateRef = useRef<HTMLInputElement>(null);
     // which team cards have "View all" open (key = manager::team)
     const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -430,6 +435,11 @@ export default function BlueTeamView() {
             if (!res.ok || json.success === false) throw new Error(json.message || "Failed");
             flash(`Requirement for ${team} saved.`);
             load();
+            // need poori nahi hai to turant banda chunne ka box
+            const have =
+                (presentByTeam.get(team.toLowerCase()) || 0) +
+                (data?.duties || []).filter((d) => d.team === team).length;
+            if (canMark && count > have) setPickTeam(team);
         } catch (e: any) {
             setError(e?.message || "Could not save requirement.");
         }
@@ -839,6 +849,43 @@ export default function BlueTeamView() {
                     )}
                 </div>
 
+                {/* kaun present / absent: bina khole dikhe */}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                    {people.map((p) => (
+                        <span
+                            key={p.id}
+                            style={
+                                isAway(p.status)
+                                    ? chip("#FEE2E2", "#B91C1C")
+                                    : chip("#DCFCE7", "#166534")
+                            }
+                        >
+                            {p.name} · {isAway(p.status) ? "Absent" : "Present"}
+                        </span>
+                    ))}
+                    {(data?.duties || [])
+                        .filter((d) => d.team === team)
+                        .map((d) => (
+                            <span key={d.employeeId} style={chip("#FEF3C7", "#92400E")}>
+                                + {d.name} (emergency duty
+                                {d.locationName ? `, ${d.locationName}` : ""})
+                            </span>
+                        ))}
+                    {canMark && !isStandby && date >= todayYmd() && (
+                        <button
+                            type="button"
+                            onClick={() => setPickTeam(team)}
+                            style={{
+                                ...chip("#EEF2FF", "#3730A3"),
+                                border: "none",
+                                cursor: "pointer",
+                            }}
+                        >
+                            + Request staff
+                        </button>
+                    )}
+                </div>
+
                 {/* View all - same place on every card */}
                 {!forceOpen && (
                     <button
@@ -1101,6 +1148,19 @@ export default function BlueTeamView() {
             <div aria-live="polite">
                 {error && <div style={ui.error}>{error}</div>}
                 {notice && <div style={ui.ok}>{notice}</div>}
+                <DutyRequests refresh={data} onDecided={load} />
+                {pickTeam && data && (
+                    <DutyPicker
+                        team={pickTeam}
+                        date={date}
+                        onClose={() => setPickTeam("")}
+                        onDone={(message) => {
+                            setPickTeam("");
+                            flash(message);
+                            load();
+                        }}
+                    />
+                )}
             </div>
 
             {loading && !data && (
