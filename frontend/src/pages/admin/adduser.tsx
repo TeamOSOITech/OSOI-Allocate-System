@@ -517,7 +517,16 @@ export default function AddUser() {
     // Seeded with sensible defaults; anything added via the + control gets
     // appended here so it shows up immediately in the dropdown.
     const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
-    const [designationOptions, setDesignationOptions] = useState<string[]>([]);
+    // Agent based aur Service based ki designation list alag alag
+    const [designationLists, setDesignationLists] = useState<{
+        BLUE: string[];
+        WHITE: string[];
+    }>({ BLUE: [], WHITE: [] });
+    const designationOptions = designationLists[isAgent ? "BLUE" : "WHITE"];
+    const setDesignationOptions = (update: (prev: string[]) => string[]) => {
+        const k = isAgent ? "BLUE" : "WHITE";
+        setDesignationLists((all) => ({ ...all, [k]: update(all[k]) }));
+    };
     const [teamsOptions, setTeamsOptions] = useState<string[]>([]);
     const [optionsLoading, setOptionsLoading] = useState(true);
 
@@ -530,7 +539,10 @@ export default function AddUser() {
                 if (!res.ok) throw new Error("Failed to load options");
                 const data = await res.json();
                 setDepartmentOptions(data.departments || []);
-                setDesignationOptions(data.designations || []);
+                setDesignationLists({
+                    BLUE: data.agentDesignations || [],
+                    WHITE: data.serviceDesignations || data.designations || [],
+                });
                 setTeamsOptions(data.teams || []);
 
                 // Custom Reporting Manager values added via the "+" control
@@ -708,7 +720,7 @@ export default function AddUser() {
             await authFetch(`${import.meta.env.VITE_API_URL}/api/options`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ field, value }),
+                body: JSON.stringify({ field, value, collarType: workType }),
             });
         } catch (err) {
             // Non-fatal: value still shows in the dropdown locally (added
@@ -775,7 +787,11 @@ export default function AddUser() {
                 const res = await authFetch(`${import.meta.env.VITE_API_URL}/api/options`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ field: job.field, value: job.value }),
+                    body: JSON.stringify({
+                        field: job.field,
+                        value: job.value,
+                        collarType: workType,
+                    }),
                 });
                 if (!res.ok) throw new Error(`Request failed (${res.status})`);
 
@@ -943,6 +959,14 @@ export default function AddUser() {
                         email: u.email,
                         success: false,
                         message: "Please pick a valid blood group.",
+                    });
+                    return;
+                }
+                if (u.contactNumber && !/^\d{10}$/.test(String(u.contactNumber).trim())) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Contact number must be exactly 10 digits.",
                     });
                     return;
                 }
@@ -1172,6 +1196,11 @@ export default function AddUser() {
         if (missing.length > 0 || (isAgent && !blueLocationId)) {
             setShowFieldErrors(true);
             setError("Please fill all required fields.");
+            return;
+        }
+
+        if (formData.contactNumber && !/^\d{10}$/.test(formData.contactNumber)) {
+            setError("Contact number must be exactly 10 digits.");
             return;
         }
 
@@ -1514,13 +1543,18 @@ export default function AddUser() {
                                         <input
                                             type="tel"
                                             style={styles.input}
+                                            inputMode="numeric"
                                             value={formData.contactNumber}
-                                            onChange={(e) =>
+                                            onChange={(e) => {
+                                                let digits = e.target.value.replace(/\D/g, "");
+                                                // pasted "+91 98765 43210" -> 9876543210
+                                                if (digits.length === 12 && digits.startsWith("91"))
+                                                    digits = digits.slice(2);
                                                 setFormData({
                                                     ...formData,
-                                                    contactNumber: e.target.value,
-                                                })
-                                            }
+                                                    contactNumber: digits.slice(0, 10),
+                                                });
+                                            }}
                                             placeholder="e.g. 9876543210"
                                         />
                                     </div>
@@ -1634,6 +1668,11 @@ export default function AddUser() {
                                             value={workType}
                                             onChange={(e) => {
                                                 setWorkType(e.target.value as typeof workType);
+                                                // other work type has its own designations
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    designation: "",
+                                                }));
                                                 // the manager list differs per work type
                                                 setFormData((prev) => ({
                                                     ...prev,
