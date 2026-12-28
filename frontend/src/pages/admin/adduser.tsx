@@ -51,14 +51,14 @@ const isProfessionalEmail = (email: string) => {
 
 // Why an email is not acceptable ("" = it is fine). A name typed instead of an
 // email (no "@") gets its own, plain message.
-const emailProblem = (email: string): string => {
+const emailProblem = (email: string, anyDomain = false): string => {
     const v = email.trim();
     if (!v) return "Please enter an email address.";
     if (!v.includes("@"))
         return "Please enter an email address (e.g. name@company.com), not a name.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.toLowerCase()))
         return "Please enter a valid email address (e.g. name@company.com).";
-    if (!isProfessionalEmail(v))
+    if (!anyDomain && !isProfessionalEmail(v))
         return "Please enter a company email address (Gmail, Yahoo, Outlook etc. are not allowed).";
     return "";
 };
@@ -613,6 +613,8 @@ export default function AddUser() {
     };
 
     const currentUser = getCurrentUser();
+    // Global Admin kisi bhi domain ka email add kar sakta hai
+    const isGlobalAdmin = currentUser?.role === "SUPER_ADMIN";
     // HR Details: Super Admin only, optional, for both work types.
     const canEditHr = HR_ALLOWED_ROLES.includes(currentUser?.role || "");
     const assignableForCurrentUser = ASSIGNABLE_ROLES_BY_CREATOR[currentUser?.role || ""] ?? [];
@@ -1007,11 +1009,11 @@ export default function AddUser() {
                         return;
                     }
                 }
-                if (emailProblem(u.email)) {
+                if (emailProblem(u.email, isGlobalAdmin)) {
                     preFailedResults.push({
                         email: u.email,
                         success: false,
-                        message: emailProblem(u.email),
+                        message: emailProblem(u.email, isGlobalAdmin),
                     });
                     return;
                 }
@@ -1215,7 +1217,7 @@ export default function AddUser() {
             return;
         }
 
-        const emailMsg = emailProblem(formData.email);
+        const emailMsg = emailProblem(formData.email, isGlobalAdmin);
         if (emailMsg) {
             setError(emailMsg);
             return;
@@ -1532,8 +1534,9 @@ export default function AddUser() {
                                             placeholder="e.g. john.doe@infosys.com"
                                         />
                                         <p style={styles.note}>
-                                            Use your official company email (not Gmail / Yahoo /
-                                            Outlook)
+                                            {isGlobalAdmin
+                                                ? "You can use an email from any domain"
+                                                : "Use your company email (same domain as yours)"}
                                         </p>
                                     </div>
                                     <div>

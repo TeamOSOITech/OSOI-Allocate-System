@@ -622,6 +622,8 @@ async function processAddUserRequest(body, requester) {
   } = requester || {};
 
   const email = normalizeEmail(body.email);
+  // only Global Admin may create users on any email domain
+  const anyDomain = requesterRole === "SUPER_ADMIN";
 
   if (!body.fullName || !email || !body.role) {
     return {
@@ -639,7 +641,7 @@ async function processAddUserRequest(body, requester) {
     };
   }
 
-  if (!isProfessionalEmail(email)) {
+  if (!anyDomain && !isProfessionalEmail(email)) {
     return {
       statusCode: 400,
       body: {
@@ -650,7 +652,7 @@ async function processAddUserRequest(body, requester) {
   }
 
   const creatorDomain = getDomain(requesterEmail);
-  if (!sameDomain(email, creatorDomain)) {
+  if (!anyDomain && !sameDomain(email, creatorDomain)) {
     return {
       statusCode: 400,
       body: {
@@ -898,6 +900,8 @@ async function processBulkAddUserRequest(users, requester) {
   }
 
   const creatorDomain = getDomain(requesterEmail);
+  // only Global Admin may create users on any email domain
+  const anyDomain = requesterRole === "SUPER_ADMIN";
 
   for (const rawUser of users) {
     const email = normalizeEmail(rawUser.email);
@@ -911,7 +915,7 @@ async function processBulkAddUserRequest(users, requester) {
       continue;
     }
 
-    if (!isProfessionalEmail(email)) {
+    if (!anyDomain && !isProfessionalEmail(email)) {
       results.push({
         email,
         success: false,
@@ -921,7 +925,7 @@ async function processBulkAddUserRequest(users, requester) {
       continue;
     }
 
-    if (!sameDomain(email, creatorDomain)) {
+    if (!anyDomain && !sameDomain(email, creatorDomain)) {
       results.push({
         email,
         success: false,
