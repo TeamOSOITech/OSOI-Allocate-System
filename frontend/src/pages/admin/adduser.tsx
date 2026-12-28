@@ -532,6 +532,8 @@ export default function AddUser() {
     // Seeded with sensible defaults; anything added via the + control gets
     // appended here so it shows up immediately in the dropdown.
     const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
+    // designation -> kin departments mein hai (lowercase)
+    const [designationDepts, setDesignationDepts] = useState<Record<string, string[]>>({});
     // Agent based aur Service based ki designation list alag alag
     const [designationLists, setDesignationLists] = useState<{
         BLUE: string[];
@@ -554,6 +556,7 @@ export default function AddUser() {
                 if (!res.ok) throw new Error("Failed to load options");
                 const data = await res.json();
                 setDepartmentOptions(data.departments || []);
+                setDesignationDepts(data.designationDepartments || {});
                 setDesignationLists({
                     BLUE: data.agentDesignations || [],
                     WHITE: data.serviceDesignations || data.designations || [],
@@ -737,7 +740,12 @@ export default function AddUser() {
             await authFetch(`${import.meta.env.VITE_API_URL}/api/options`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ field, value, collarType: workType }),
+                body: JSON.stringify({
+                    field,
+                    value,
+                    collarType: workType,
+                    department: formData.department,
+                }),
             });
         } catch (err) {
             // Non-fatal: value still shows in the dropdown locally (added
@@ -808,6 +816,7 @@ export default function AddUser() {
                         field: job.field,
                         value: job.value,
                         collarType: workType,
+                        department: addTeamForm.department,
                     }),
                 });
                 if (!res.ok) throw new Error(`Request failed (${res.status})`);
@@ -1593,44 +1602,6 @@ export default function AddUser() {
                                         />
                                     </div>
                                     <div>
-                                        <label style={labelStyle("designation")}>
-                                            {isAgent
-                                                ? "Role / Designation * (e.g. Office Boy)"
-                                                : "Designation *"}
-                                        </label>
-                                        <select
-                                            style={inputStyle("designation")}
-                                            value={formData.designation}
-                                            onChange={(e) =>
-                                                setFormData({
-                                                    ...formData,
-                                                    designation: e.target.value,
-                                                })
-                                            }
-                                        >
-                                            <option value="">Select Designation</option>
-                                            {designationOptions.map((d) => (
-                                                <option key={d} value={d}>
-                                                    {d}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <InlineAddOption
-                                            styles={styles}
-                                            placeholder="e.g. Senior Developer"
-                                            onAdd={async (val) => {
-                                                setDesignationOptions((prev) =>
-                                                    prev.includes(val) ? prev : [...prev, val]
-                                                );
-                                                setFormData((prev) => ({
-                                                    ...prev,
-                                                    designation: val,
-                                                }));
-                                                await saveCustomOption("designation", val);
-                                            }}
-                                        />
-                                    </div>
-                                    <div>
                                         <label style={labelStyle("department")}>Department *</label>
                                         <select
                                             style={inputStyle("department")}
@@ -1639,6 +1610,8 @@ export default function AddUser() {
                                                 setFormData({
                                                     ...formData,
                                                     department: e.target.value,
+                                                    // designation department ke hisaab se hai
+                                                    designation: "",
                                                 })
                                             }
                                         >
@@ -1659,8 +1632,74 @@ export default function AddUser() {
                                                 setFormData((prev) => ({
                                                     ...prev,
                                                     department: val,
+                                                    designation: "",
                                                 }));
                                                 await saveCustomOption("department", val);
+                                            }}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={labelStyle("designation")}>
+                                            Designation * (e.g. Software Developer)
+                                        </label>
+                                        <select
+                                            style={inputStyle("designation")}
+                                            value={formData.designation}
+                                            onChange={(e) =>
+                                                setFormData({
+                                                    ...formData,
+                                                    designation: e.target.value,
+                                                })
+                                            }
+                                        >
+                                            <option value="">
+                                                {formData.department
+                                                    ? "Select Designation"
+                                                    : "Select Department first"}
+                                            </option>
+                                            {(formData.department ? designationOptions : [])
+                                                .filter((d) => {
+                                                    // is department ke, ya jo abhi kisi se map nahi
+                                                    const depts =
+                                                        designationDepts[d.trim().toLowerCase()];
+                                                    return (
+                                                        !depts ||
+                                                        depts.includes(
+                                                            formData.department.trim().toLowerCase()
+                                                        ) ||
+                                                        d === formData.designation
+                                                    );
+                                                })
+                                                .map((d) => (
+                                                    <option key={d} value={d}>
+                                                        {d}
+                                                    </option>
+                                                ))}
+                                        </select>
+                                        <InlineAddOption
+                                            styles={styles}
+                                            placeholder="e.g. Senior Developer"
+                                            onAdd={async (val) => {
+                                                setDesignationOptions((prev) =>
+                                                    prev.includes(val) ? prev : [...prev, val]
+                                                );
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    designation: val,
+                                                }));
+                                                const dept = formData.department
+                                                    .trim()
+                                                    .toLowerCase();
+                                                if (dept)
+                                                    setDesignationDepts((all) => ({
+                                                        ...all,
+                                                        [val.trim().toLowerCase()]: [
+                                                            ...(all[val.trim().toLowerCase()] ||
+                                                                []),
+                                                            dept,
+                                                        ],
+                                                    }));
+                                                await saveCustomOption("designation", val);
                                             }}
                                         />
                                     </div>

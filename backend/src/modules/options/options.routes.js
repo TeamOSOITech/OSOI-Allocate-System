@@ -169,7 +169,20 @@ router.get("/", async (req, res) => {
           .filter((r) => r.collar_type !== "BLUE")
           .map((r) => r["Designation"]);
 
+        // designation -> departments: saved mapping + what employees have
+        const designationDepartments = {};
+        const link = (desig, dept) => {
+          const k = key(desig);
+          const v = key(dept);
+          if (!k || !v) return;
+          const list = (designationDepartments[k] ||= []);
+          if (!list.includes(v)) list.push(v);
+        };
+        (designations || []).forEach((d) => link(d.name, d.department));
+        rows.forEach((r) => link(r["Designation"], r["Department"]));
+
         return {
+          designationDepartments,
           departments: mergeDistinct(
             (departments || []).map((d) => d.name),
             usedDepartments,
@@ -243,11 +256,19 @@ router.post(
       const row = { name: trimmed, organization_id: orgId };
       const insert = (values) =>
         supabase.from(table).insert(values).select().single();
-      let { data, error } = await insert(
-        collar ? { ...row, collar_type: collar } : row,
-      );
+      const department = String(req.body.department || "")
+        .trim()
+        .slice(0, 100);
+      const extra = collar
+        ? { collar_type: collar, ...(department ? { department } : {}) }
+        : {};
+      let { data, error } = await insert({ ...row, ...extra });
       // column not added yet: save without it
-      if (error && collar && /collar_type/i.test(error.message || "")) {
+      if (
+        error &&
+        collar &&
+        /collar_type|department/i.test(error.message || "")
+      ) {
         ({ data, error } = await insert(row));
       }
 
@@ -265,7 +286,7 @@ router.post(
           if (collar && existing?.id) {
             await supabase
               .from(table)
-              .update({ collar_type: collar })
+              .update(extra)
               .eq("id", existing.id)
               .eq("organization_id", orgId);
             await delByPrefix(optionsCacheKey(orgId));
