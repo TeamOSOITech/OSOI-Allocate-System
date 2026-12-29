@@ -622,6 +622,15 @@ async function processAddUserRequest(body, requester) {
   } = requester || {};
 
   const email = normalizeEmail(body.email);
+  // Any email (personal too): Global Admin, or an agent based Team Member.
+  // Agents with a higher role still need a company email.
+  const anyDomain =
+    requesterRole === "SUPER_ADMIN" ||
+    (String(body.collarType || "").toUpperCase() === "BLUE" &&
+      String(body.role || "")
+        .toUpperCase()
+        .trim()
+        .replace(/[\s\-]+/g, "_") === "TEAM_MEMBER");
 
   if (!body.fullName || !email || !body.role) {
     return {
@@ -639,7 +648,7 @@ async function processAddUserRequest(body, requester) {
     };
   }
 
-  if (!isProfessionalEmail(email)) {
+  if (!anyDomain && !isProfessionalEmail(email)) {
     return {
       statusCode: 400,
       body: {
@@ -650,7 +659,7 @@ async function processAddUserRequest(body, requester) {
   }
 
   const creatorDomain = getDomain(requesterEmail);
-  if (!sameDomain(email, creatorDomain)) {
+  if (!anyDomain && !sameDomain(email, creatorDomain)) {
     return {
       statusCode: 400,
       body: {
@@ -898,9 +907,13 @@ async function processBulkAddUserRequest(users, requester) {
   }
 
   const creatorDomain = getDomain(requesterEmail);
-
   for (const rawUser of users) {
     const email = normalizeEmail(rawUser.email);
+    // Any email (personal too): Global Admin, or an agent based Team Member
+    const anyDomain =
+      requesterRole === "SUPER_ADMIN" ||
+      (String(rawUser.collarType || "").toUpperCase() === "BLUE" &&
+        resolveRoleCode(rawUser.role, orgRoleLabels) === "TEAM_MEMBER");
 
     if (!email) {
       results.push({
@@ -911,7 +924,7 @@ async function processBulkAddUserRequest(users, requester) {
       continue;
     }
 
-    if (!isProfessionalEmail(email)) {
+    if (!anyDomain && !isProfessionalEmail(email)) {
       results.push({
         email,
         success: false,
@@ -921,7 +934,7 @@ async function processBulkAddUserRequest(users, requester) {
       continue;
     }
 
-    if (!sameDomain(email, creatorDomain)) {
+    if (!anyDomain && !sameDomain(email, creatorDomain)) {
       results.push({
         email,
         success: false,

@@ -102,6 +102,7 @@ router.get("/", async (req, res) => {
           { data: teams, error: teamErr },
           { data: reportingManagers, error: rmErr },
           { data: userValues, error: userValuesErr },
+          { data: agentRoles, error: rolesErr },
         ] = await Promise.all([
           supabase
             .from("departments")
@@ -110,12 +111,12 @@ router.get("/", async (req, res) => {
             .order("name", { ascending: true }),
           supabase
             .from("designations")
-            .select("id,name")
+            .select("*") // collar_type included when the column exists
             .eq("organization_id", orgId)
             .order("name", { ascending: true }),
           supabase
             .from("teams")
-            .select("id,name")
+            .select("*")
             .eq("organization_id", orgId)
             .order("name", { ascending: true }),
           supabase
@@ -125,9 +126,11 @@ router.get("/", async (req, res) => {
             .order("name", { ascending: true }),
           // Read-only, same org_id scope as everything else here — just used
           // to backfill the dropdowns, never written to from this route.
+          supabase.from("user_master").select("*").eq("organization_id", orgId),
+          // roles used on the agent based Services page
           supabase
-            .from("user_master")
-            .select('"Department","Designation","Worked In Teams"')
+            .from("blue_role_services")
+            .select("role_name")
             .eq("organization_id", orgId),
         ]);
 
@@ -142,7 +145,69 @@ router.get("/", async (req, res) => {
         const usedDesignations = rows.map((r) => r["Designation"]);
         const usedTeams = rows.map((r) => r["Worked In Teams"]);
 
+        // Separate designation lists for Agent based and Service based
+        const key = (v) => (v || "").toString().trim().toLowerCase();
+        const agentNames = [
+          ...(designations || [])
+            .filter((d) => d.collar_type === "BLUE")
+            .map((d) => d.name),
+          ...rows
+            .filter((r) => r.collar_type === "BLUE")
+            .map((r) => r["Designation"]),
+          ...(rolesErr ? [] : (agentRoles || []).map((r) => r.role_name)),
+        ];
+        const agentKeys = new Set(agentNames.map(key));
+        const serviceCurated = (designations || [])
+          .filter(
+            (d) =>
+              d.collar_type === "WHITE" ||
+              // old rows have no type: service based unless agents use it
+              (!d.collar_type && !agentKeys.has(key(d.name))),
+          )
+          .map((d) => d.name);
+        const serviceUsed = rows
+          .filter((r) => r.collar_type !== "BLUE")
+          .map((r) => r["Designation"]);
+
+        // designation -> departments: saved mapping + what employees have
+        const designationDepartments = {};
+        const link = (desig, dept) => {
+          const k = key(desig);
+          const v = key(dept);
+          if (!k || !v) return;
+          const list = (designationDepartments[k] ||= []);
+          if (!list.includes(v)) list.push(v);
+        };
+        (designations || []).forEach((d) => link(d.name, d.department));
+        rows.forEach((r) => link(r["Designation"], r["Department"]));
+
+        // Teams bhi work type ke hisaab se alag
+        const agentTeams = mergeDistinct(
+          (teams || [])
+            .filter((t) => t.collar_type === "BLUE")
+            .map((t) => t.name),
+          rows
+            .filter((r) => r.collar_type === "BLUE")
+            .map((r) => r["Worked In Teams"]),
+        );
+        const agentTeamKeys = new Set(agentTeams.map(key));
+        const serviceTeams = mergeDistinct(
+          (teams || [])
+            .filter(
+              (t) =>
+                t.collar_type === "WHITE" ||
+                (!t.collar_type && !agentTeamKeys.has(key(t.name))),
+            )
+            .map((t) => t.name),
+          rows
+            .filter((r) => r.collar_type !== "BLUE")
+            .map((r) => r["Worked In Teams"]),
+        );
+
         return {
+          agentTeams,
+          serviceTeams,
+          designationDepartments,
           departments: mergeDistinct(
             (departments || []).map((d) => d.name),
             usedDepartments,
@@ -151,6 +216,8 @@ router.get("/", async (req, res) => {
             (designations || []).map((d) => d.name),
             usedDesignations,
           ),
+          agentDesignations: mergeDistinct(agentNames, []),
+          serviceDesignations: mergeDistinct(serviceCurated, serviceUsed),
           teams: mergeDistinct(
             (teams || []).map((d) => d.name),
             usedTeams,
@@ -205,11 +272,32 @@ router.post(
           .json({ message: "Value must be 100 characters or fewer" });
       }
 
-      const { data, error } = await supabase
-        .from(table)
-        .insert({ name: trimmed, organization_id: orgId })
-        .select()
-        .single();
+      const collar =
+        table === "designations" || table === "teams"
+          ? String(req.body.collarType || "").toUpperCase() === "BLUE"
+            ? "BLUE"
+            : "WHITE"
+          : null;
+      const row = { name: trimmed, organization_id: orgId };
+      const insert = (values) =>
+        supabase.from(table).insert(values).select().single();
+      const department = String(
+        (table === "designations" && req.body.department) || "",
+      )
+        .trim()
+        .slice(0, 100);
+      const extra = collar
+        ? { collar_type: collar, ...(department ? { department } : {}) }
+        : {};
+      let { data, error } = await insert({ ...row, ...extra });
+      // column not added yet: save without it
+      if (
+        error &&
+        collar &&
+        /collar_type|department/i.test(error.message || "")
+      ) {
+        ({ data, error } = await insert(row));
+      }
 
       if (error) {
         // 23505 = unique_violation -> this org already has this value.
@@ -221,6 +309,15 @@ router.post(
             .eq("organization_id", orgId)
             .eq("name", trimmed)
             .maybeSingle();
+          // added again from the other work type: move it there
+          if (collar && existing?.id) {
+            await supabase
+              .from(table)
+              .update(extra)
+              .eq("id", existing.id)
+              .eq("organization_id", orgId);
+            await delByPrefix(optionsCacheKey(orgId));
+          }
           return res
             .status(200)
             .json({ id: existing?.id, name: trimmed, alreadyExisted: true });

@@ -129,6 +129,7 @@ type EntityStatus = "Active" | "Inactive";
 
 type Employee = {
     collarType?: "WHITE" | "BLUE";
+    locationId?: string | null;
     id: number;
     employeeCode: string;
     name: string;
@@ -590,6 +591,19 @@ export default function Employees() {
 
     const apiBase = import.meta.env.VITE_API_URL;
 
+    // Work type sirf Global Admin aur Ops Manager badal sakte hain
+    const canEditWorkType = role === "SUPER_ADMIN" || role === "OPS_MANAGER";
+    const [workLocations, setWorkLocations] = useState<{ id: string; name: string }[]>([]);
+    useEffect(() => {
+        if (!canEditWorkType) return;
+        authFetch(`${apiBase}/api/blue/locations`, { cache: "no-store" })
+            .then((res) => res.json())
+            .then((json) => setWorkLocations(json.data || []))
+            .catch(() => {
+                /* Location list khaali rahegi */
+            });
+    }, [apiBase, canEditWorkType]);
+
     // COOKIE-AUTH: this page used to build its own Authorization header
     // from localStorage.getItem("accessToken") on every call below. That
     // key is never written anymore (tokens live in httpOnly cookies now —
@@ -846,6 +860,12 @@ export default function Employees() {
 
             // Employee ID: trim; empty is saved as null.
             payload.employeeCode = String(payload.employeeCode ?? "").trim() || null;
+
+            if (canEditWorkType && payload.collarType === "BLUE" && !payload.locationId) {
+                alert("Select a location for agent based work.");
+                setSaving(false);
+                return;
+            }
 
             const roleChanged = (payload.role || "") !== (selectedEmployee?.role || "");
             if (!canEditRoleFor(selectedEmployee)) {
@@ -2199,6 +2219,54 @@ export default function Employees() {
                                         </span>
                                     )}
                                 </div>
+
+                                <div style={styles.detailsRow}>
+                                    <span style={styles.detailsLabel}>Work Type</span>
+                                    {isEditingDrawer && canEditWorkType ? (
+                                        <select
+                                            className="emp-drawer-select"
+                                            style={styles.detailsInput}
+                                            value={drawerData.collarType || "WHITE"}
+                                            onChange={(e) =>
+                                                updateEditField(
+                                                    "collarType",
+                                                    e.target.value as "WHITE" | "BLUE"
+                                                )
+                                            }
+                                        >
+                                            <option value="WHITE">Service based</option>
+                                            <option value="BLUE">Agent based</option>
+                                        </select>
+                                    ) : (
+                                        <span style={styles.detailsValue}>
+                                            {drawerData.collarType === "BLUE"
+                                                ? "Agent based"
+                                                : "Service based"}
+                                        </span>
+                                    )}
+                                </div>
+                                {isEditingDrawer &&
+                                    canEditWorkType &&
+                                    drawerData.collarType === "BLUE" && (
+                                        <div style={styles.detailsRow}>
+                                            <span style={styles.detailsLabel}>Location *</span>
+                                            <select
+                                                className="emp-drawer-select"
+                                                style={styles.detailsInput}
+                                                value={String(drawerData.locationId ?? "")}
+                                                onChange={(e) =>
+                                                    updateEditField("locationId", e.target.value)
+                                                }
+                                            >
+                                                <option value="">Select location</option>
+                                                {workLocations.map((l) => (
+                                                    <option key={l.id} value={String(l.id)}>
+                                                        {l.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
 
                                 {/* CHANGED: Role — always visible. Editable in edit mode
                                     by Super Admin (any employee, any role) and by Ops

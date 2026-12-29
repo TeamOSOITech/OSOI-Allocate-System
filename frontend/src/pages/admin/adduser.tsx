@@ -51,14 +51,14 @@ const isProfessionalEmail = (email: string) => {
 
 // Why an email is not acceptable ("" = it is fine). A name typed instead of an
 // email (no "@") gets its own, plain message.
-const emailProblem = (email: string): string => {
+const emailProblem = (email: string, anyDomain = false): string => {
     const v = email.trim();
     if (!v) return "Please enter an email address.";
     if (!v.includes("@"))
         return "Please enter an email address (e.g. name@company.com), not a name.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.toLowerCase()))
         return "Please enter a valid email address (e.g. name@company.com).";
-    if (!isProfessionalEmail(v))
+    if (!anyDomain && !isProfessionalEmail(v))
         return "Please enter a company email address (Gmail, Yahoo, Outlook etc. are not allowed).";
     return "";
 };
@@ -89,6 +89,20 @@ function withAlpha(hex: string, alpha: number) {
 // gradient, so the tooltip repaints when the user switches theme color.
 function getGlobalCss(BRAND: { blue: string; lightBlue: string; green: string }) {
     return `
+/* Safari (Mac): dropdown aur date box baaki inputs jitne hi dikhein */
+main select, main input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 40px;
+  line-height: 1.3;
+}
+main select {
+  padding-right: 32px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23555' stroke-width='2'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+}
+main input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .au-tooltip-wrap { position: relative; display: inline-flex; }
 .au-tooltip-wrap .au-tooltip-bubble {
   position: absolute;
@@ -293,6 +307,7 @@ const HR_BULK_COLUMNS: Record<string, keyof HrDetails> = {
     "Driving Licence valid upto": "drivingLicenceValidUpto",
     "Marital Status": "maritalStatus",
     "Marriage Date": "marriageDate",
+    "Disability Type": "disabilityType",
     "Physically Handicapped": "physicallyHandicapped",
     Nationality: "nationality",
     Grade: "grade",
@@ -517,8 +532,28 @@ export default function AddUser() {
     // Seeded with sensible defaults; anything added via the + control gets
     // appended here so it shows up immediately in the dropdown.
     const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
-    const [designationOptions, setDesignationOptions] = useState<string[]>([]);
-    const [teamsOptions, setTeamsOptions] = useState<string[]>([]);
+    // designation -> kin departments mein hai (lowercase)
+    const [designationDepts, setDesignationDepts] = useState<Record<string, string[]>>({});
+    // Agent based aur Service based ki designation list alag alag
+    const [designationLists, setDesignationLists] = useState<{
+        BLUE: string[];
+        WHITE: string[];
+    }>({ BLUE: [], WHITE: [] });
+    const designationOptions = designationLists[isAgent ? "BLUE" : "WHITE"];
+    const setDesignationOptions = (update: (prev: string[]) => string[]) => {
+        const k = isAgent ? "BLUE" : "WHITE";
+        setDesignationLists((all) => ({ ...all, [k]: update(all[k]) }));
+    };
+    // Teams bhi Agent / Service ke hisaab se alag
+    const [teamLists, setTeamLists] = useState<{ BLUE: string[]; WHITE: string[] }>({
+        BLUE: [],
+        WHITE: [],
+    });
+    const teamsOptions = teamLists[isAgent ? "BLUE" : "WHITE"];
+    const setTeamsOptions = (update: (prev: string[]) => string[]) => {
+        const k = isAgent ? "BLUE" : "WHITE";
+        setTeamLists((all) => ({ ...all, [k]: update(all[k]) }));
+    };
     const [optionsLoading, setOptionsLoading] = useState(true);
 
     useEffect(() => {
@@ -530,8 +565,15 @@ export default function AddUser() {
                 if (!res.ok) throw new Error("Failed to load options");
                 const data = await res.json();
                 setDepartmentOptions(data.departments || []);
-                setDesignationOptions(data.designations || []);
-                setTeamsOptions(data.teams || []);
+                setDesignationDepts(data.designationDepartments || {});
+                setDesignationLists({
+                    BLUE: data.agentDesignations || [],
+                    WHITE: data.serviceDesignations || data.designations || [],
+                });
+                setTeamLists({
+                    BLUE: data.agentTeams || [],
+                    WHITE: data.serviceTeams || data.teams || [],
+                });
 
                 // Custom Reporting Manager values added via the "+" control
                 // are persisted separately (reporting_managers table). They
@@ -601,6 +643,8 @@ export default function AddUser() {
     };
 
     const currentUser = getCurrentUser();
+    // Global Admin kisi bhi domain ka email add kar sakta hai
+    const isGlobalAdmin = currentUser?.role === "SUPER_ADMIN";
     // HR Details: Super Admin only, optional, for both work types.
     const canEditHr = HR_ALLOWED_ROLES.includes(currentUser?.role || "");
     const assignableForCurrentUser = ASSIGNABLE_ROLES_BY_CREATOR[currentUser?.role || ""] ?? [];
@@ -708,7 +752,12 @@ export default function AddUser() {
             await authFetch(`${import.meta.env.VITE_API_URL}/api/options`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ field, value }),
+                body: JSON.stringify({
+                    field,
+                    value,
+                    collarType: workType,
+                    department: formData.department,
+                }),
             });
         } catch (err) {
             // Non-fatal: value still shows in the dropdown locally (added
@@ -775,7 +824,12 @@ export default function AddUser() {
                 const res = await authFetch(`${import.meta.env.VITE_API_URL}/api/options`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ field: job.field, value: job.value }),
+                    body: JSON.stringify({
+                        field: job.field,
+                        value: job.value,
+                        collarType: workType,
+                        department: addTeamForm.department,
+                    }),
                 });
                 if (!res.ok) throw new Error(`Request failed (${res.status})`);
 
@@ -946,6 +1000,14 @@ export default function AddUser() {
                     });
                     return;
                 }
+                if (u.contactNumber && !/^\d{10}$/.test(String(u.contactNumber).trim())) {
+                    preFailedResults.push({
+                        email: u.email,
+                        success: false,
+                        message: "Contact number must be exactly 10 digits.",
+                    });
+                    return;
+                }
                 if (u.emergencyContactPhone && !/^\d{10}$/.test(u.emergencyContactPhone)) {
                     preFailedResults.push({
                         email: u.email,
@@ -983,11 +1045,11 @@ export default function AddUser() {
                         return;
                     }
                 }
-                if (emailProblem(u.email)) {
+                if (emailProblem(u.email, isGlobalAdmin || collarMode === "BLUE")) {
                     preFailedResults.push({
                         email: u.email,
                         success: false,
-                        message: emailProblem(u.email),
+                        message: emailProblem(u.email, isGlobalAdmin || collarMode === "BLUE"),
                     });
                     return;
                 }
@@ -1175,6 +1237,11 @@ export default function AddUser() {
             return;
         }
 
+        if (formData.contactNumber && !/^\d{10}$/.test(formData.contactNumber)) {
+            setError("Contact number must be exactly 10 digits.");
+            return;
+        }
+
         // NEW: emergency phone, when given, must be 10 digits
         if (formData.emergencyContactPhone && !/^\d{10}$/.test(formData.emergencyContactPhone)) {
             setError("Emergency contact phone must be exactly 10 digits.");
@@ -1186,7 +1253,7 @@ export default function AddUser() {
             return;
         }
 
-        const emailMsg = emailProblem(formData.email);
+        const emailMsg = emailProblem(formData.email, isGlobalAdmin || isAgent);
         if (emailMsg) {
             setError(emailMsg);
             return;
@@ -1503,8 +1570,9 @@ export default function AddUser() {
                                             placeholder="e.g. john.doe@infosys.com"
                                         />
                                         <p style={styles.note}>
-                                            Use your official company email (not Gmail / Yahoo /
-                                            Outlook)
+                                            {isGlobalAdmin || isAgent
+                                                ? "You can use any email, personal email too"
+                                                : "Use your company email (same domain as yours)"}
                                         </p>
                                     </div>
                                     <div>
@@ -1514,13 +1582,18 @@ export default function AddUser() {
                                         <input
                                             type="tel"
                                             style={styles.input}
+                                            inputMode="numeric"
                                             value={formData.contactNumber}
-                                            onChange={(e) =>
+                                            onChange={(e) => {
+                                                let digits = e.target.value.replace(/\D/g, "");
+                                                // pasted "+91 98765 43210" -> 9876543210
+                                                if (digits.length === 12 && digits.startsWith("91"))
+                                                    digits = digits.slice(2);
                                                 setFormData({
                                                     ...formData,
-                                                    contactNumber: e.target.value,
-                                                })
-                                            }
+                                                    contactNumber: digits.slice(0, 10),
+                                                });
+                                            }}
                                             placeholder="e.g. 9876543210"
                                         />
                                     </div>
@@ -1541,44 +1614,6 @@ export default function AddUser() {
                                         />
                                     </div>
                                     <div>
-                                        <label style={labelStyle("designation")}>
-                                            {isAgent
-                                                ? "Role / Designation * (e.g. Office Boy)"
-                                                : "Designation *"}
-                                        </label>
-                                        <select
-                                            style={inputStyle("designation")}
-                                            value={formData.designation}
-                                            onChange={(e) =>
-                                                setFormData({
-                                                    ...formData,
-                                                    designation: e.target.value,
-                                                })
-                                            }
-                                        >
-                                            <option value="">Select Designation</option>
-                                            {designationOptions.map((d) => (
-                                                <option key={d} value={d}>
-                                                    {d}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <InlineAddOption
-                                            styles={styles}
-                                            placeholder="e.g. Senior Developer"
-                                            onAdd={async (val) => {
-                                                setDesignationOptions((prev) =>
-                                                    prev.includes(val) ? prev : [...prev, val]
-                                                );
-                                                setFormData((prev) => ({
-                                                    ...prev,
-                                                    designation: val,
-                                                }));
-                                                await saveCustomOption("designation", val);
-                                            }}
-                                        />
-                                    </div>
-                                    <div>
                                         <label style={labelStyle("department")}>Department *</label>
                                         <select
                                             style={inputStyle("department")}
@@ -1587,6 +1622,8 @@ export default function AddUser() {
                                                 setFormData({
                                                     ...formData,
                                                     department: e.target.value,
+                                                    // designation department ke hisaab se hai
+                                                    designation: "",
                                                 })
                                             }
                                         >
@@ -1607,8 +1644,74 @@ export default function AddUser() {
                                                 setFormData((prev) => ({
                                                     ...prev,
                                                     department: val,
+                                                    designation: "",
                                                 }));
                                                 await saveCustomOption("department", val);
+                                            }}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={labelStyle("designation")}>
+                                            Designation * (e.g. Software Developer)
+                                        </label>
+                                        <select
+                                            style={inputStyle("designation")}
+                                            value={formData.designation}
+                                            onChange={(e) =>
+                                                setFormData({
+                                                    ...formData,
+                                                    designation: e.target.value,
+                                                })
+                                            }
+                                        >
+                                            <option value="">
+                                                {formData.department
+                                                    ? "Select Designation"
+                                                    : "Select Department first"}
+                                            </option>
+                                            {(formData.department ? designationOptions : [])
+                                                .filter((d) => {
+                                                    // is department ke, ya jo abhi kisi se map nahi
+                                                    const depts =
+                                                        designationDepts[d.trim().toLowerCase()];
+                                                    return (
+                                                        !depts ||
+                                                        depts.includes(
+                                                            formData.department.trim().toLowerCase()
+                                                        ) ||
+                                                        d === formData.designation
+                                                    );
+                                                })
+                                                .map((d) => (
+                                                    <option key={d} value={d}>
+                                                        {d}
+                                                    </option>
+                                                ))}
+                                        </select>
+                                        <InlineAddOption
+                                            styles={styles}
+                                            placeholder="e.g. Senior Developer"
+                                            onAdd={async (val) => {
+                                                setDesignationOptions((prev) =>
+                                                    prev.includes(val) ? prev : [...prev, val]
+                                                );
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    designation: val,
+                                                }));
+                                                const dept = formData.department
+                                                    .trim()
+                                                    .toLowerCase();
+                                                if (dept)
+                                                    setDesignationDepts((all) => ({
+                                                        ...all,
+                                                        [val.trim().toLowerCase()]: [
+                                                            ...(all[val.trim().toLowerCase()] ||
+                                                                []),
+                                                            dept,
+                                                        ],
+                                                    }));
+                                                await saveCustomOption("designation", val);
                                             }}
                                         />
                                     </div>
@@ -1634,6 +1737,12 @@ export default function AddUser() {
                                             value={workType}
                                             onChange={(e) => {
                                                 setWorkType(e.target.value as typeof workType);
+                                                // other work type has its own designations
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    designation: "",
+                                                    Teams: "",
+                                                }));
                                                 // the manager list differs per work type
                                                 setFormData((prev) => ({
                                                     ...prev,

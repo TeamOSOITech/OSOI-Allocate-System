@@ -14,6 +14,7 @@ import { useRoleLabels } from "../context/roleLabelsContext";
 import { useOrgSettings } from "../context/orgsettings";
 import { useCollarMode } from "../context/collarmode";
 import BlueAllocationBlock from "./blue/allocationblock";
+import DutyPopup from "./blue/dutypopup";
 import PersonalDetailsPanel from "../components/personalDetailsPanel";
 import AllocationAcceptancePopup from "../components/allocationacceptancepopup";
 
@@ -3612,6 +3613,8 @@ export default function Profile({ onLogout }: ProfileProps) {
 
                 {profileSaveError && <p style={styles.rowError}>{profileSaveError}</p>}
             </div>
+
+            {!isViewingOther && <DutyPopup />}
 
             {isBlueMode && !isHr && (
                 <BlueAllocationBlock employeeId={isViewingOther ? viewingId : null} />

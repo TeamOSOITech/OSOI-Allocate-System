@@ -51,7 +51,15 @@ export default function EmployeesHub() {
                     </button>
                 ))}
             </nav>
-            <div style={{ ...s.body, overflowY: active === "teams" ? "auto" : "hidden" }}>
+            <div
+                style={{
+                    ...s.body,
+                    // teams: block, warna page dab kar neeche patti chhodta hai
+                    ...(active === "teams"
+                        ? { display: "block", overflowY: "auto" }
+                        : { overflowY: "hidden" }),
+                }}
+            >
                 {active === "teams" ? (
                     <Suspense fallback={<p style={s.loading}>Loading teams…</p>}>
                         <BlueTeamView />

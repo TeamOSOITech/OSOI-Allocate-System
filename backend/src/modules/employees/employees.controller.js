@@ -228,6 +228,54 @@ async function updateEmployee(req, res) {
   // Frontend sends this field as "team" (not "workedInTeams").
   if (body.team !== undefined) updatePayload["Worked In Teams"] = body.team;
 
+  // Work type (Agent / Service) and agent location: only Global Admin and
+  // Ops Manager may change them. Unchanged values are ignored.
+  let movedToAgent = false;
+  if (body.collarType !== undefined) {
+    const { data: cur, error: curErr } = await supabase
+      .from("user_master")
+      .select("collar_type, blue_location_id")
+      .eq("organization_id", orgId)
+      .eq("Auth User Id", id)
+      .maybeSingle();
+    if (curErr) {
+      console.error("Work type check failed:", curErr);
+      return res.status(500).json({ error: "Failed to update employee" });
+    }
+    const oldType = cur?.collar_type === "BLUE" ? "BLUE" : "WHITE";
+    const newType = body.collarType === "BLUE" ? "BLUE" : "WHITE";
+    const oldLoc = String(cur?.blue_location_id ?? "");
+    const newLoc = newType === "BLUE" ? String(body.locationId ?? "") : "";
+    const typeChanged = oldType !== newType;
+    const locChanged = newType === "BLUE" && newLoc !== oldLoc;
+
+    if (typeChanged || locChanged) {
+      if (!["SUPER_ADMIN", "OPS_MANAGER"].includes(req.user.role)) {
+        return res.status(403).json({
+          error: "Only a Global Admin or Ops Manager can change work type.",
+        });
+      }
+      if (newType === "BLUE") {
+        const { data: loc } = newLoc
+          ? await supabase
+              .from("blue_locations")
+              .select("id")
+              .eq("organization_id", orgId)
+              .eq("id", newLoc)
+              .maybeSingle()
+          : { data: null };
+        if (!loc) {
+          return res
+            .status(400)
+            .json({ error: "Select a location for agent based work." });
+        }
+      }
+      updatePayload.collar_type = newType;
+      updatePayload.blue_location_id = newType === "BLUE" ? newLoc : null;
+      movedToAgent = typeChanged && newType === "BLUE";
+    }
+  }
+
   if (Object.keys(updatePayload).length === 0) {
     return res.status(400).json({ error: "No valid fields to update" });
   }
@@ -274,6 +322,14 @@ async function updateEmployee(req, res) {
         }
       } catch (e) {
         console.error("archive: releasing cases failed:", e?.message || e);
+      }
+    }
+    // agents are not given service cases: return what they hold to the pool
+    if (movedToAgent) {
+      try {
+        await releaseCasesForEmployee(orgId, id, "ALL");
+      } catch (e) {
+        console.error("work type: releasing cases failed:", e?.message || e);
       }
     }
     res.json(updated);

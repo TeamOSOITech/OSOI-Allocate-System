@@ -232,6 +232,8 @@ const createProduct = async (payload, organizationId) => {
         has_case_number: has_case_number ?? true,
         organization_id: organizationId,
         hidden: false,
+        // only sent when chosen, so services without a logo work as before
+        ...(payload.logo_url ? { logo_url: payload.logo_url } : {}),
       },
     ])
     .select()
@@ -306,6 +308,10 @@ const updateProduct = async (id, payload, organizationId) => {
   // NEW: only touch status when the caller sent it.
   if (status !== undefined) {
     patch.status = status === "Inactive" ? "Inactive" : "Active";
+  }
+
+  if (payload.logo_url !== undefined) {
+    patch.logo_url = payload.logo_url || null; // "" removes the logo
   }
 
   const { data, error } = await supabase

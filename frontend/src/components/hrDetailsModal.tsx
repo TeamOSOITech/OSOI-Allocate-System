@@ -28,6 +28,7 @@ export type HrDetails = {
     maritalStatus: string;
     marriageDate: string;
     physicallyHandicapped: string;
+    disabilityType: string;
     nationality: string;
     grade: string;
     level: string;
@@ -58,6 +59,7 @@ export const EMPTY_HR_DETAILS: HrDetails = {
     maritalStatus: "",
     marriageDate: "",
     physicallyHandicapped: "",
+    disabilityType: "",
     nationality: "",
     grade: "",
     level: "",
@@ -128,6 +130,21 @@ const SECTIONS: { title: string; icon: string; fields: FieldDef[] }[] = [
                 type: "select",
                 options: ["Yes", "No"],
             },
+            {
+                key: "disabilityType",
+                label: "Disability Type",
+                type: "select",
+                options: [
+                    "Locomotor",
+                    "Visual",
+                    "Hearing",
+                    "Speech and Language",
+                    "Intellectual",
+                    "Mental Illness",
+                    "Multiple Disabilities",
+                    "Other",
+                ],
+            },
             { key: "nationality", label: "Nationality", placeholder: "e.g. Indian", maxLength: 60 },
             { key: "grade", label: "Grade", maxLength: 30 },
             { key: "level", label: "Level", maxLength: 30 },
@@ -150,6 +167,9 @@ const SECTIONS: { title: string; icon: string; fields: FieldDef[] }[] = [
         ],
     },
 ];
+
+const SERVICE_KEYS = SECTIONS.find((s) => s.title === "Service History")!.fields.map((f) => f.key);
+const hasServiceData = (d: HrDetails) => SERVICE_KEYS.some((k) => String(d[k] || "").trim());
 
 // Returns an error message, or "" when everything filled is valid.
 export function validateHrDetails(d: HrDetails): string {
@@ -180,11 +200,14 @@ export default function HrDetailsModal({
 }) {
     const [draft, setDraft] = useState<HrDetails>(value);
     const [error, setError] = useState("");
+    // toggle off = fresher, koi service history nahi
+    const [hasHistory, setHasHistory] = useState(() => hasServiceData(value));
 
     // every time the panel opens, start from what the form currently holds
     useEffect(() => {
         if (open) {
             setDraft(value);
+            setHasHistory(hasServiceData(value));
             setError("");
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,15 +216,26 @@ export default function HrDetailsModal({
     if (!open) return null;
 
     const s = getStyles(brand);
-    const set = (key: keyof HrDetails, v: string) => setDraft((p) => ({ ...p, [key]: v }));
+    const set = (key: keyof HrDetails, v: string) =>
+        setDraft((p) => ({
+            ...p,
+            [key]: v,
+            // Married na ho to Marriage Date khaali
+            ...(key === "physicallyHandicapped" && v !== "Yes" ? { disabilityType: "" } : {}),
+            ...(key === "maritalStatus" && v !== "Married" ? { marriageDate: "" } : {}),
+        }));
 
     const handleSave = () => {
-        const msg = validateHrDetails(draft);
+        const next = { ...draft };
+        if (next.maritalStatus !== "Married") next.marriageDate = "";
+        if (next.physicallyHandicapped !== "Yes") next.disabilityType = "";
+        if (!hasHistory) SERVICE_KEYS.forEach((k) => (next[k] = ""));
+        const msg = validateHrDetails(next);
         if (msg) {
             setError(msg);
             return;
         }
-        onSave(draft);
+        onSave(next);
     };
 
     // Rendered into <body> (portal) so the app's top header / sidebar and any
@@ -244,7 +278,32 @@ export default function HrDetailsModal({
                                     <i className={sec.icon} />
                                 </span>
                                 <span style={s.sectionTitle}>{sec.title}</span>
-                                <span style={s.sectionCount}>
+                                {sec.title === "Service History" && (
+                                    <label style={s.toggle}>
+                                        <input
+                                            type="checkbox"
+                                            role="switch"
+                                            checked={hasHistory}
+                                            onChange={(e) => setHasHistory(e.target.checked)}
+                                            style={{
+                                                accentColor: brand.blue,
+                                                width: 18,
+                                                height: 18,
+                                            }}
+                                        />
+                                        {hasHistory
+                                            ? "Has experience"
+                                            : "Fresher (no service history)"}
+                                    </label>
+                                )}
+                                <span
+                                    style={{
+                                        ...s.sectionCount,
+                                        ...(sec.title === "Service History"
+                                            ? { marginLeft: 0 }
+                                            : {}),
+                                    }}
+                                >
                                     {
                                         sec.fields.filter((f) => String(draft[f.key] || "").trim())
                                             .length
@@ -252,56 +311,80 @@ export default function HrDetailsModal({
                                     /{sec.fields.length}
                                 </span>
                             </div>
-                            <div style={isMobile ? s.gridMobile : s.grid}>
-                                {sec.fields.map((f) => (
-                                    <div key={f.key}>
-                                        <label style={s.label}>{f.label}</label>
-                                        {f.type === "select" ? (
-                                            <select
-                                                className="hr-input"
-                                                style={s.input}
-                                                value={draft[f.key]}
-                                                onChange={(e) => set(f.key, e.target.value)}
-                                            >
-                                                <option value="">Select</option>
-                                                {f.options!.map((o) => (
-                                                    <option key={o} value={o}>
-                                                        {o}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        ) : f.type === "date" ? (
-                                            <input
-                                                type="date"
-                                                className="hr-input"
-                                                style={s.input}
-                                                value={draft[f.key]}
-                                                onChange={(e) => set(f.key, e.target.value)}
-                                            />
-                                        ) : (
-                                            <input
-                                                type="text"
-                                                className="hr-input"
-                                                inputMode={
-                                                    f.type === "digits" ? "numeric" : undefined
-                                                }
-                                                autoComplete="off"
-                                                style={s.input}
-                                                maxLength={f.maxLength}
-                                                placeholder={f.placeholder}
-                                                value={draft[f.key]}
-                                                onChange={(e) => {
-                                                    let v = e.target.value;
-                                                    if (f.type === "digits")
-                                                        v = v.replace(/\D/g, "");
-                                                    if (f.upper) v = v.toUpperCase();
-                                                    set(f.key, v);
-                                                }}
-                                            />
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
+                            {(sec.title !== "Service History" || hasHistory) && (
+                                <div style={isMobile ? s.gridMobile : s.grid}>
+                                    {sec.fields
+                                        // type sirf Physically Handicapped = Yes par
+                                        .filter(
+                                            (f) =>
+                                                f.key !== "disabilityType" ||
+                                                draft.physicallyHandicapped === "Yes"
+                                        )
+                                        .map((f) => (
+                                            <div key={f.key}>
+                                                <label style={s.label}>{f.label}</label>
+                                                {f.type === "select" ? (
+                                                    <select
+                                                        className="hr-input"
+                                                        style={s.input}
+                                                        value={draft[f.key]}
+                                                        onChange={(e) => set(f.key, e.target.value)}
+                                                    >
+                                                        <option value="">Select</option>
+                                                        {f.options!.map((o) => (
+                                                            <option key={o} value={o}>
+                                                                {o}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                ) : f.type === "date" ? (
+                                                    <input
+                                                        type="date"
+                                                        className="hr-input"
+                                                        disabled={
+                                                            f.key === "marriageDate" &&
+                                                            draft.maritalStatus !== "Married"
+                                                        }
+                                                        style={{
+                                                            ...s.input,
+                                                            ...(f.key === "marriageDate" &&
+                                                            draft.maritalStatus !== "Married"
+                                                                ? {
+                                                                      opacity: 0.5,
+                                                                      cursor: "not-allowed",
+                                                                  }
+                                                                : {}),
+                                                        }}
+                                                        value={draft[f.key]}
+                                                        onChange={(e) => set(f.key, e.target.value)}
+                                                    />
+                                                ) : (
+                                                    <input
+                                                        type="text"
+                                                        className="hr-input"
+                                                        inputMode={
+                                                            f.type === "digits"
+                                                                ? "numeric"
+                                                                : undefined
+                                                        }
+                                                        autoComplete="off"
+                                                        style={s.input}
+                                                        maxLength={f.maxLength}
+                                                        placeholder={f.placeholder}
+                                                        value={draft[f.key]}
+                                                        onChange={(e) => {
+                                                            let v = e.target.value;
+                                                            if (f.type === "digits")
+                                                                v = v.replace(/\D/g, "");
+                                                            if (f.upper) v = v.toUpperCase();
+                                                            set(f.key, v);
+                                                        }}
+                                                    />
+                                                )}
+                                            </div>
+                                        ))}
+                                </div>
+                            )}
                         </div>
                     ))}
                 </div>
@@ -317,6 +400,7 @@ export default function HrDetailsModal({
                         style={s.clearBtn}
                         onClick={() => {
                             setDraft(EMPTY_HR_DETAILS);
+                            setHasHistory(false);
                             setError("");
                         }}
                     >
@@ -457,6 +541,15 @@ function getStyles(brand: { blue: string; lightBlue: string }): Record<string, C
             fontSize: fontSize.lg,
             fontWeight: fontWeight.semibold,
             color: "#17181C",
+        },
+        toggle: {
+            marginLeft: "auto",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: fontSize.sm,
+            color: "#3D4459",
+            cursor: "pointer",
         },
         sectionCount: {
             marginLeft: "auto",

@@ -13,6 +13,9 @@ import { fontSize, fontWeight, radius } from "../../styles/theme";
 import { ui, STATUS_META, useIsMobileBlue } from "./ui";
 
 const API_BASE = import.meta.env.VITE_API_URL;
+import DutyPicker from "./dutypicker";
+import DutyRequests from "./dutyrequests";
+
 const todayYmd = () => {
     const d = new Date();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -42,6 +45,7 @@ type TeamView = {
     locations: Loc[];
     roles?: string[]; // every role with services mapped
     requirements: { team: string; required: number }[];
+    duties?: { employeeId: string; name: string; team: string; locationName: string }[];
 };
 
 const isAway = (s: string) => s === "LEAVE" || s === "ABSENT";
@@ -302,6 +306,7 @@ export default function BlueTeamView() {
     const [locFilter, setLocFilter] = useState("");
     const [search, setSearch] = useState("");
     const [moving, setMoving] = useState<Person | null>(null);
+    const [pickTeam, setPickTeam] = useState("");
     const dateRef = useRef<HTMLInputElement>(null);
     // which team cards have "View all" open (key = manager::team)
     const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -430,6 +435,11 @@ export default function BlueTeamView() {
             if (!res.ok || json.success === false) throw new Error(json.message || "Failed");
             flash(`Requirement for ${team} saved.`);
             load();
+            // need poori nahi hai to turant banda chunne ka box
+            const have =
+                (presentByTeam.get(team.toLowerCase()) || 0) +
+                (data?.duties || []).filter((d) => d.team === team).length;
+            if (canMark && count > have) setPickTeam(team);
         } catch (e: any) {
             setError(e?.message || "Could not save requirement.");
         }
@@ -626,7 +636,13 @@ export default function BlueTeamView() {
         );
     };
 
-    const renderTeam = (team: string, people: Person[], groupKey: string, isStandby = false) => {
+    const renderTeam = (
+        team: string,
+        people: Person[],
+        groupKey: string,
+        isStandby = false,
+        managerName = ""
+    ) => {
         const need = isStandby ? undefined : required.get(team.toLowerCase());
         const present = presentByTeam.get(team.toLowerCase()) || 0;
         const short = need !== undefined ? need - present : null;
@@ -672,6 +688,8 @@ export default function BlueTeamView() {
                 className="tv-card"
                 style={{
                     ...teamCard,
+                    display: "flex",
+                    flexDirection: "column",
                     ...(isStandby ? { background: "#FFFBEB", borderColor: "#FDE68A" } : {}),
                 }}
             >
@@ -715,6 +733,7 @@ export default function BlueTeamView() {
                         </div>
                         <div style={{ fontSize: fontSize.xs, color: MUTED }}>
                             {people.length} {people.length === 1 ? "person" : "people"}
+                            {managerName && ` · Manager: ${managerName}`}
                         </div>
                     </div>
                     {!isStandby &&
@@ -839,7 +858,45 @@ export default function BlueTeamView() {
                     )}
                 </div>
 
-                {/* View all - same place on every card */}
+                {/* kaun present / absent: bina khole dikhe */}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                    {people.map((p) => (
+                        <span
+                            key={p.id}
+                            style={
+                                isAway(p.status)
+                                    ? chip("#FEE2E2", "#B91C1C")
+                                    : chip("#DCFCE7", "#166534")
+                            }
+                        >
+                            {p.name} · {isAway(p.status) ? "Absent" : "Present"}
+                        </span>
+                    ))}
+                    {(data?.duties || [])
+                        .filter((d) => d.team === team)
+                        .map((d) => (
+                            <span key={d.employeeId} style={chip("#FEF3C7", "#92400E")}>
+                                + {d.name} (emergency duty
+                                {d.locationName ? `, ${d.locationName}` : ""})
+                            </span>
+                        ))}
+                    {canMark && !isStandby && date >= todayYmd() && (
+                        <button
+                            type="button"
+                            onClick={() => setPickTeam(team)}
+                            style={{
+                                ...chip("#EEF2FF", "#3730A3"),
+                                border: "none",
+                                cursor: "pointer",
+                            }}
+                        >
+                            + Request staff
+                        </button>
+                    )}
+                </div>
+
+                {/* View all hamesha card ke neeche */}
+                <div style={{ flex: 1 }} />
                 {!forceOpen && (
                     <button
                         type="button"
@@ -923,8 +980,11 @@ export default function BlueTeamView() {
     const teamGrid: CSSProperties = {
         display: "grid",
         gap: 14,
-        alignItems: "start",
-        gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(340px, 420px))",
+        alignItems: "stretch", // ek row ke cards barabar height
+        // ek row mein 4 cards; chhoti screen par apne aap kam
+        gridTemplateColumns: isMobile
+            ? "1fr"
+            : "repeat(auto-fill, minmax(max(250px, calc((100% - 42px) / 4)), 1fr))",
     };
 
     const nothingMatches = !loading && !!data && data.people.length > 0 && visible.length === 0;
@@ -934,6 +994,8 @@ export default function BlueTeamView() {
             style={{
                 ...(isMobile ? ui.pageMobile : ui.page),
                 background: "linear-gradient(180deg,#F1F6FF 0%,#FFFFFF 380px)",
+                // flex parent page ko dabaye nahi, warna neeche patti dikhti hai
+                flexShrink: 0,
             }}
         >
             <style>{TV_CSS}</style>
@@ -1101,6 +1163,229 @@ export default function BlueTeamView() {
             <div aria-live="polite">
                 {error && <div style={ui.error}>{error}</div>}
                 {notice && <div style={ui.ok}>{notice}</div>}
+                {data &&
+                    (() => {
+                        // ek nazar mein: kis team mein kaun leave par, kitne log chahiye
+                        const teams = new Map<string, Person[]>();
+                        data.people.forEach((p) =>
+                            teams.set(p.team, [...(teams.get(p.team) || []), p])
+                        );
+                        data.requirements.forEach((r) => {
+                            if (r.required > 0 && !teams.has(r.team)) teams.set(r.team, []);
+                        });
+                        const rows = [...teams]
+                            .map(([team, members]) => {
+                                const away = members.filter((p) => isAway(p.status));
+                                const need =
+                                    data.requirements.find((r) => r.team === team)?.required || 0;
+                                const have =
+                                    members.length -
+                                    away.length +
+                                    (data.duties || []).filter((d) => d.team === team).length;
+                                return {
+                                    team,
+                                    managers: [
+                                        ...new Set(
+                                            members.map((p) => p.managerName).filter(Boolean)
+                                        ),
+                                    ].join(", "),
+                                    away: away.map((p) => p.name),
+                                    short: Math.max(0, need - have),
+                                };
+                            })
+                            .filter((r) => r.away.length || r.short)
+                            .sort((x, y) => y.short - x.short);
+                        if (!rows.length) return null;
+                        const cell = {
+                            padding: "12px 18px",
+                            borderTop: "1px solid #EEF0F6",
+                            textAlign: "left" as const,
+                            verticalAlign: "middle" as const,
+                        };
+                        const head = {
+                            ...cell,
+                            padding: "9px 18px",
+                            background: "#F8F9FD",
+                            color: "#6B7280",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            letterSpacing: 0.6,
+                            textTransform: "uppercase" as const,
+                        };
+                        const pill = (bg: string, color: string) => ({
+                            display: "inline-block",
+                            padding: "4px 11px",
+                            borderRadius: 999,
+                            background: bg,
+                            color,
+                            fontSize: 12,
+                            fontWeight: 600,
+                        });
+                        const shortTotal = rows.reduce((n, r) => n + r.short, 0);
+                        // band rehta hai, button dabane par table khulti hai
+                        return (
+                            <details style={{ marginBottom: 18, textAlign: "left" }}>
+                                <summary
+                                    style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 10,
+                                        padding: "10px 16px",
+                                        border: "1px solid #E7E9F3",
+                                        borderRadius: 12,
+                                        background: "#fff",
+                                        boxShadow: "0 2px 8px rgba(31, 41, 90, 0.08)",
+                                        cursor: "pointer",
+                                        fontSize: 14,
+                                        fontWeight: 700,
+                                        color: "#1F1F5C",
+                                        listStyle: "none",
+                                    }}
+                                >
+                                    <i
+                                        className="ti ti-clipboard-list"
+                                        aria-hidden="true"
+                                        style={{ fontSize: 18 }}
+                                    />
+                                    Attention needed
+                                    <span
+                                        style={
+                                            shortTotal
+                                                ? pill("#FEE2E2", "#B91C1C")
+                                                : pill("#DCFCE7", "#166534")
+                                        }
+                                    >
+                                        {shortTotal
+                                            ? `${shortTotal} staff required`
+                                            : "All requirements met"}
+                                    </span>
+                                    <i className="ti ti-chevron-down" aria-hidden="true" />
+                                </summary>
+                                <div
+                                    style={{
+                                        marginTop: 10,
+                                        background: "#fff",
+                                        border: "1px solid #E7E9F3",
+                                        borderRadius: 16,
+                                        boxShadow: "0 4px 16px rgba(31, 41, 90, 0.06)",
+                                        overflow: "hidden",
+                                    }}
+                                >
+                                    <div style={{ overflowX: "auto" }}>
+                                        <table
+                                            style={{
+                                                width: "100%",
+                                                borderCollapse: "collapse",
+                                                fontSize: 13,
+                                            }}
+                                        >
+                                            <thead>
+                                                <tr>
+                                                    {[
+                                                        "Team",
+                                                        "Manager",
+                                                        "On leave / absent",
+                                                        "Status",
+                                                    ].map((h) => (
+                                                        <th key={h} style={head}>
+                                                            {h}
+                                                        </th>
+                                                    ))}
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {rows.map((r) => (
+                                                    <tr key={r.team}>
+                                                        <td
+                                                            style={{
+                                                                ...cell,
+                                                                fontWeight: 700,
+                                                                color: "#1F1F5C",
+                                                            }}
+                                                        >
+                                                            {r.team}
+                                                        </td>
+                                                        <td style={{ ...cell, color: "#374151" }}>
+                                                            {r.managers || "-"}
+                                                        </td>
+                                                        <td style={cell}>
+                                                            {!r.away.length ? (
+                                                                <span style={{ color: "#9CA3AF" }}>
+                                                                    None
+                                                                </span>
+                                                            ) : (
+                                                                <div style={{ color: "#B91C1C" }}>
+                                                                    {r.away.slice(0, 3).join(", ")}
+                                                                    {r.away.length > 3 && (
+                                                                        <details
+                                                                            style={{
+                                                                                display: "inline",
+                                                                            }}
+                                                                        >
+                                                                            <summary
+                                                                                style={{
+                                                                                    display:
+                                                                                        "inline-block",
+                                                                                    marginLeft: 6,
+                                                                                    cursor: "pointer",
+                                                                                    listStyle:
+                                                                                        "none",
+                                                                                    color: "#3730A3",
+                                                                                    fontWeight: 600,
+                                                                                }}
+                                                                            >
+                                                                                +{r.away.length - 3}{" "}
+                                                                                more
+                                                                            </summary>
+                                                                            <div
+                                                                                style={{
+                                                                                    marginTop: 4,
+                                                                                }}
+                                                                            >
+                                                                                {r.away
+                                                                                    .slice(3)
+                                                                                    .join(", ")}
+                                                                            </div>
+                                                                        </details>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                        <td style={cell}>
+                                                            <span
+                                                                style={
+                                                                    r.short
+                                                                        ? pill("#FEE2E2", "#B91C1C")
+                                                                        : pill("#DCFCE7", "#166534")
+                                                                }
+                                                            >
+                                                                {r.short
+                                                                    ? `Short by ${r.short}`
+                                                                    : "Fully staffed"}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </details>
+                        );
+                    })()}
+                <DutyRequests refresh={data} onDecided={load} />
+                {pickTeam && data && (
+                    <DutyPicker
+                        team={pickTeam}
+                        date={date}
+                        onClose={() => setPickTeam("")}
+                        onDone={(message) => {
+                            setPickTeam("");
+                            flash(message);
+                            load();
+                        }}
+                    />
+                )}
             </div>
 
             {loading && !data && (
@@ -1151,31 +1436,18 @@ export default function BlueTeamView() {
                 </section>
             )}
 
-            {data &&
-                byManager.map(([key, m]) => (
-                    <section key={key} style={{ marginBottom: 24 }}>
-                        {sectionTitle(
-                            "ti-user-star",
-                            m.name,
-                            <span
-                                style={{
-                                    fontSize: fontSize.sm,
-                                    color: MUTED,
-                                    fontWeight: fontWeight.regular,
-                                }}
-                            >
-                                — {[...m.teams.values()].reduce((n, l) => n + l.length, 0)} people
-                            </span>
-                        )}
-                        <div style={teamGrid}>
-                            {[...m.teams.entries()]
-                                .sort((a, b) => a[0].localeCompare(b[0]))
-                                .map(([team, people]) =>
-                                    renderTeam(team, people, `${key}::${team}`)
-                                )}
-                        </div>
-                    </section>
-                ))}
+            {/* saari teams ek hi grid mein; manager ka naam card par */}
+            {data && (
+                <div style={{ ...teamGrid, marginBottom: 24 }}>
+                    {byManager.flatMap(([key, m]) =>
+                        [...m.teams.entries()]
+                            .sort((a, b) => a[0].localeCompare(b[0]))
+                            .map(([team, people]) =>
+                                renderTeam(team, people, `${key}::${team}`, false, m.name)
+                            )
+                    )}
+                </div>
+            )}
 
             {moving && (
                 <MoveModal

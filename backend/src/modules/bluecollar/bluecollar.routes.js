@@ -714,10 +714,27 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
       submittedCount: subById.get(e.id) || 0,
     }));
 
+    // day-wise extra duties (permanent team does not change)
+    const dutyRes = await supabase
+      .from("blue_duty_assignments")
+      .select("employee_id, team_name, location_id")
+      .eq("organization_id", orgId)
+      .eq("work_date", date);
+    if (dutyRes.error)
+      console.error("[bluecollar] duties skipped:", dutyRes.error.message);
+
     res.json({
       success: true,
       data: {
         date,
+        duties: (dutyRes.data || []).map((d) => ({
+          employeeId: d.employee_id,
+          name:
+            everyone.find((e) => String(e.id) === String(d.employee_id))
+              ?.name || "",
+          team: d.team_name,
+          locationName: locName[d.location_id] || "",
+        })),
         standbyTeam: STANDBY_TEAM,
         people,
         locations,
@@ -762,6 +779,320 @@ router.put(
     }
   },
 );
+
+const ADMIN_DUTY_ROLES = ["SUPER_ADMIN", "OPS_MANAGER"];
+
+// present BLUE staff of other teams, for the picker (any manager, org-wide)
+router.get(
+  "/duty-candidates",
+  authorize(...MANAGER_ROLES),
+  async (req, res) => {
+    try {
+      const orgId = req.user.organizationId;
+      const { date, team } = req.query;
+      if (!isIsoDate(date))
+        return res.status(400).json({ success: false, message: "Bad date." });
+      const [everyone, locations, attendance, reqs, duties] = await Promise.all(
+        [
+          employeesService.fetchAllEmployees(orgId, "ALL"),
+          fetchLocations(orgId),
+          attendanceService.fetchAttendanceForDate(orgId, date),
+          supabase
+            .from("blue_team_requirements")
+            .select("team_name, required_count")
+            .eq("organization_id", orgId),
+          supabase
+            .from("blue_duty_assignments")
+            .select("employee_id")
+            .eq("organization_id", orgId)
+            .eq("work_date", date),
+        ],
+      );
+      if (duties.error) throw duties.error;
+      const away = new Set(
+        attendance
+          .filter((a) => a.status === "LEAVE" || a.status === "ABSENT")
+          .map((a) => a.employee_id),
+      );
+      const taken = new Set(
+        (duties.data || []).map((d) => String(d.employee_id)),
+      );
+      const present = everyone.filter(
+        (e) =>
+          e.collarType === "BLUE" &&
+          isActiveOn(e.exitDate, date) &&
+          !away.has(e.id),
+      );
+      const need = new Map(
+        (reqs.data || []).map((r) => [norm(r.team_name), r.required_count]),
+      );
+      const count = new Map();
+      present.forEach((e) =>
+        count.set(norm(e.team), (count.get(norm(e.team)) || 0) + 1),
+      );
+      const locName = Object.fromEntries(locations.map((l) => [l.id, l.name]));
+      const nameByEmail = new Map(
+        everyone.map((e) => [norm(e.email), e.name || e.email]),
+      );
+      res.json({
+        success: true,
+        data: {
+          locations: locations.map((l) => ({ id: l.id, name: l.name })),
+          people: present
+            .filter(
+              (e) => norm(e.team) !== norm(team) && !taken.has(String(e.id)),
+            )
+            .map((e) => {
+              const t = norm(e.team);
+              return {
+                id: e.id,
+                name: e.name,
+                team: clean(e.team) || "Unassigned",
+                locationId: e.locationId,
+                locationName: locName[e.locationId] || "",
+                managerName:
+                  nameByEmail.get(norm(e.reportingManager)) || "Admin",
+                free:
+                  !t ||
+                  t === norm(STANDBY_TEAM) ||
+                  (need.get(t) > 0 && count.get(t) > need.get(t)),
+              };
+            }),
+        },
+      });
+    } catch (err) {
+      fail(res, err, 500, "Failed to load available staff.");
+    }
+  },
+);
+
+const addDuties = async (orgId, row, ids) => {
+  // a person who already has a duty that day keeps it
+  const { error } = await supabase.from("blue_duty_assignments").upsert(
+    ids.map((id) => ({
+      organization_id: orgId,
+      employee_id: String(id),
+      work_date: row.work_date,
+      team_name: row.team_name,
+      location_id: row.location_id,
+      assigned_by: row.requested_by,
+    })),
+    {
+      onConflict: "organization_id,employee_id,work_date",
+      ignoreDuplicates: true,
+    },
+  );
+  if (error) throw error;
+};
+
+// ask for people: one request per manager of the selected people
+router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
+  try {
+    const orgId = req.user.organizationId;
+    const { date, teamName, locationId, employeeIds } = req.body || {};
+    const team = clean(teamName);
+    const ids = new Set(
+      (Array.isArray(employeeIds) ? employeeIds : []).map(String),
+    );
+    if (!team || !ids.size || !isIsoDate(date) || date < todayYmdInAppTz()) {
+      return res.status(400).json({
+        success: false,
+        message: "Pick people and a date from today onwards.",
+      });
+    }
+    const [people, locations] = await Promise.all([
+      employeesService.fetchAllEmployees(orgId, "BLUE"),
+      fetchLocations(orgId),
+    ]);
+    const chosen = people.filter((p) => ids.has(String(p.id)));
+    if (
+      chosen.length !== ids.size ||
+      !locations.some((l) => String(l.id) === String(locationId))
+    ) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Unknown person or location." });
+    }
+    const me = norm(req.user.email);
+    const base = {
+      organization_id: orgId,
+      work_date: date,
+      team_name: team,
+      location_id: String(locationId),
+      requested_by: String(req.user.userId),
+      requested_by_email: me,
+    };
+    const byManager = new Map();
+    chosen.forEach((p) => {
+      const m = norm(p.reportingManager);
+      if (!byManager.has(m)) byManager.set(m, []);
+      byManager.get(m).push({ id: String(p.id), name: p.name });
+    });
+    let sent = 0;
+    for (const [manager, members] of byManager) {
+      // admins, and a manager picking their own people, need no approval
+      if (
+        ADMIN_DUTY_ROLES.includes(req.user.role) ||
+        (manager && manager === me)
+      ) {
+        await addDuties(
+          orgId,
+          base,
+          members.map((m) => m.id),
+        );
+        continue;
+      }
+      const { error } = await supabase.from("blue_duty_requests").insert({
+        ...base,
+        approver_email: manager,
+        members,
+        status: "PENDING",
+      });
+      if (error) throw error;
+      sent += 1;
+    }
+    res.json({ success: true, sent });
+  } catch (err) {
+    fail(res, err, 500, "Failed to send request.");
+  }
+});
+
+// requests waiting for me, and the ones I sent
+router.get("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
+  try {
+    const orgId = req.user.organizationId;
+    const me = norm(req.user.email);
+    const admin = ADMIN_DUTY_ROLES.includes(req.user.role);
+    const [list, locations, everyone] = await Promise.all([
+      supabase
+        .from("blue_duty_requests")
+        .select("*")
+        .eq("organization_id", orgId)
+        .gte("work_date", todayYmdInAppTz())
+        .order("id", { ascending: false })
+        .limit(100),
+      fetchLocations(orgId),
+      employeesService.fetchAllEmployees(orgId, "ALL"),
+    ]);
+    if (list.error) throw list.error;
+    const locName = Object.fromEntries(
+      locations.map((l) => [String(l.id), l.name]),
+    );
+    const names = new Map(everyone.map((e) => [String(e.id), e.name]));
+    const shape = (r) => ({
+      id: r.id,
+      date: r.work_date,
+      team: r.team_name,
+      place: locName[r.location_id] || "",
+      from: names.get(r.requested_by) || r.requested_by_email,
+      members: (r.members || []).map((m) => m.name),
+      status: r.status,
+    });
+    const rows = list.data || [];
+    res.json({
+      success: true,
+      data: {
+        incoming: rows
+          .filter(
+            (r) => r.status === "PENDING" && (admin || r.approver_email === me),
+          )
+          .map(shape),
+        sent: rows
+          .filter((r) => r.requested_by === String(req.user.userId))
+          .map(shape),
+      },
+    });
+  } catch (err) {
+    fail(res, err, 500, "Failed to load requests.");
+  }
+});
+
+router.post(
+  "/duty-requests/:id/decision",
+  authorize(...MANAGER_ROLES),
+  async (req, res) => {
+    try {
+      const orgId = req.user.organizationId;
+      const approve = req.body?.approve === true;
+      const { data: row, error } = await supabase
+        .from("blue_duty_requests")
+        .select("*")
+        .eq("organization_id", orgId)
+        .eq("id", req.params.id)
+        .maybeSingle();
+      if (error) throw error;
+      if (
+        !row ||
+        row.status !== "PENDING" ||
+        row.work_date < todayYmdInAppTz()
+      ) {
+        return res
+          .status(409)
+          .json({ success: false, message: "This request is no longer open." });
+      }
+      if (
+        !ADMIN_DUTY_ROLES.includes(req.user.role) &&
+        row.approver_email !== norm(req.user.email)
+      ) {
+        return res
+          .status(403)
+          .json({ success: false, message: "This request is not for you." });
+      }
+      if (approve)
+        await addDuties(
+          orgId,
+          row,
+          row.members.map((m) => m.id),
+        );
+      const upd = await supabase
+        .from("blue_duty_requests")
+        .update({
+          status: approve ? "APPROVED" : "REJECTED",
+          decided_by: String(req.user.userId),
+        })
+        .eq("organization_id", orgId)
+        .eq("id", row.id);
+      if (upd.error) throw upd.error;
+      res.json({ success: true });
+    } catch (err) {
+      fail(res, err, 500, "Failed to save decision.");
+    }
+  },
+);
+
+// any logged in person: own duties from today onwards
+router.get("/my-duty", async (req, res) => {
+  try {
+    const orgId = req.user.organizationId;
+    const today = todayYmdInAppTz();
+    const [duty, locations] = await Promise.all([
+      supabase
+        .from("blue_duty_assignments")
+        .select("work_date, team_name, location_id")
+        .eq("organization_id", orgId)
+        .eq("employee_id", String(req.user.userId))
+        .gte("work_date", today)
+        .order("work_date", { ascending: true })
+        .limit(10),
+      fetchLocations(orgId),
+    ]);
+    if (duty.error) throw duty.error;
+    const names = Object.fromEntries(
+      locations.map((l) => [String(l.id), l.name]),
+    );
+    res.json({
+      success: true,
+      data: (duty.data || []).map((d) => ({
+        date: d.work_date,
+        team: d.team_name,
+        place: names[d.location_id] || "your location",
+        isToday: d.work_date === today,
+      })),
+    });
+  } catch (err) {
+    fail(res, err, 500, "Failed to load duty.");
+  }
+});
 
 router.patch(
   "/employees/:id/assign",

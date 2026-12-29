@@ -54,6 +54,7 @@ type Product = {
     // Full Day service: saved as 8 hours + this flag, with its duties.
     is_full_day?: boolean;
     duties?: string[];
+    logo_url?: string | null;
     created_at?: string;
     updated_at?: string;
     // Stamped by the backend (see products.controller.js's
@@ -105,6 +106,7 @@ type ProductForm = {
     has_case_number: boolean;
     status: "Active" | "Inactive";
     duties: string[];
+    logo_url?: string; // optional; "" = remove
 };
 
 const emptyForm: ProductForm = {
@@ -115,6 +117,50 @@ const emptyForm: ProductForm = {
     has_case_number: true,
     status: "Active",
     duties: [],
+};
+
+// Logo ko 96px tak chhota karke data URL banata hai
+function readLogo(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            const k = Math.min(1, 96 / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(img.width * k));
+            canvas.height = Math.max(1, Math.round(img.height * k));
+            canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            resolve(canvas.toDataURL("image/png"));
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error("bad image"));
+        };
+        img.src = url;
+    });
+}
+
+const LOGO_STYLE = {
+    width: 36,
+    height: 36,
+    objectFit: "contain" as const,
+    borderRadius: 8,
+    background: "#fff",
+};
+
+const LOGO_BTN = {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: 38,
+    flexShrink: 0,
+    border: "1px solid #e3e8f0",
+    borderRadius: 8,
+    background: "#fafafa",
+    fontSize: 18,
+    cursor: "pointer",
+    padding: 0,
 };
 
 // A full day counts as 8 hours, so allocation and report time totals keep working.
@@ -599,6 +645,7 @@ const Products = () => {
             time_taken: product.time_taken || "",
             time_unit: product.is_full_day ? "full_day" : product.time_unit || "",
             duties: product.duties || [],
+            logo_url: product.logo_url || undefined,
             teams: product.teams || [],
             has_case_number: product.has_case_number !== false,
             status: product.status === "Inactive" ? "Inactive" : "Active",
@@ -949,15 +996,61 @@ const Products = () => {
         <>
             <div>
                 <label style={styles.formLabel}>Service Name</label>
-                <input
-                    style={styles.formInput}
-                    value={formState.product_name}
-                    onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, product_name: e.target.value }))
-                    }
-                    placeholder="e.g. Inventory Sync"
-                />
+                <div style={{ display: "flex", gap: 6, alignItems: "stretch" }}>
+                    <input
+                        style={{ ...styles.formInput, flex: 1, minWidth: 0 }}
+                        value={formState.product_name}
+                        onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, product_name: e.target.value }))
+                        }
+                        placeholder="e.g. Inventory Sync"
+                    />
+                    {/* optional logo: sirf icon, naam ke saath */}
+                    <label
+                        title={formState.logo_url ? "Change logo" : "Add logo (optional)"}
+                        style={{ ...LOGO_BTN, borderStyle: "dashed" }}
+                    >
+                        {formState.logo_url ? (
+                            <img
+                                src={formState.logo_url}
+                                alt="Service logo"
+                                style={{ ...LOGO_STYLE, width: 28, height: 28 }}
+                            />
+                        ) : (
+                            <i className="ti ti-photo-plus" aria-hidden="true" />
+                        )}
+                        <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            aria-label="Service logo (optional)"
+                            style={{ display: "none" }}
+                            onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                try {
+                                    const logo_url = await readLogo(file);
+                                    setFormState((prev) => ({ ...prev, logo_url }));
+                                } catch {
+                                    alert("Could not read this image.");
+                                }
+                            }}
+                        />
+                    </label>
+                    {formState.logo_url && (
+                        <button
+                            type="button"
+                            aria-label="Remove logo"
+                            title="Remove logo"
+                            onClick={() => setFormState((prev) => ({ ...prev, logo_url: "" }))}
+                            style={{ ...LOGO_BTN, color: "#B91C1C" }}
+                        >
+                            <i className="ti ti-trash" aria-hidden="true" />
+                        </button>
+                    )}
+                </div>
             </div>
+
             <div>
                 <label style={styles.formLabel}>Time Taken</label>
                 <div style={{ display: "flex", gap: 8 }}>
@@ -1606,6 +1699,19 @@ const Products = () => {
                                                         </td>
                                                     )}
                                                     <td style={styles.td}>
+                                                        {p.logo_url && (
+                                                            <img
+                                                                src={p.logo_url}
+                                                                alt=""
+                                                                style={{
+                                                                    ...LOGO_STYLE,
+                                                                    width: 24,
+                                                                    height: 24,
+                                                                    marginRight: 8,
+                                                                    verticalAlign: "middle",
+                                                                }}
+                                                            />
+                                                        )}
                                                         <span style={styles.tdNameText}>
                                                             {p.product_name}
                                                         </span>
@@ -1752,7 +1858,15 @@ const Products = () => {
                                                         color: "#fff",
                                                     }}
                                                 >
-                                                    {getInitials(p.product_name)}
+                                                    {p.logo_url ? (
+                                                        <img
+                                                            src={p.logo_url}
+                                                            alt=""
+                                                            style={LOGO_STYLE}
+                                                        />
+                                                    ) : (
+                                                        getInitials(p.product_name)
+                                                    )}
                                                 </div>
                                                 <div style={styles.cardNameBlockSimple}>
                                                     <div
