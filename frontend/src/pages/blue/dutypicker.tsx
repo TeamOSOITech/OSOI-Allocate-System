@@ -16,11 +16,15 @@ const API = `${import.meta.env.VITE_API_URL}/api/blue`;
 export default function DutyPicker({
     team,
     date,
+    collar,
+    needed,
     onDone,
     onClose,
 }: {
     team: string;
     date: string;
+    collar: "WHITE" | "BLUE";
+    needed: number; // how many the team is short by (0 = not short / no target)
     onDone: (message: string) => void;
     onClose: () => void;
 }) {
@@ -32,9 +36,12 @@ export default function DutyPicker({
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
-        authFetch(`${API}/duty-candidates?date=${date}&team=${encodeURIComponent(team)}`, {
-            cache: "no-store",
-        })
+        authFetch(
+            `${API}/duty-candidates?date=${date}&team=${encodeURIComponent(team)}&collar=${collar}`,
+            {
+                cache: "no-store",
+            }
+        )
             .then((res) => res.json())
             .then((json) => {
                 if (!json.success) throw new Error(json.message);
@@ -42,15 +49,20 @@ export default function DutyPicker({
                 setLocations(json.data.locations);
             })
             .catch((e) => setError(e?.message || "Could not load the staff list."));
-    }, [date, team]);
+    }, [date, team, collar]);
 
     const free = (people || []).filter((p) => p.free);
-    // chuni hui location ke paas wale pehle
-    const list = [...(free.length ? free : people || [])].sort(
-        (a, b) =>
-            Number(String(b.locationId) === locationId) -
-            Number(String(a.locationId) === locationId)
-    );
+    const shown = free.length ? free : people || [];
+    // once a duty location is picked: people based there first, then everyone else
+    const place = locations.find((l) => String(l.id) === locationId)?.name;
+    const local = shown.filter((p) => String(p.locationId) === locationId);
+    const others = shown.filter((p) => String(p.locationId) !== locationId);
+    const groups = place
+        ? [
+              { title: `Based in ${place}`, items: local },
+              { title: "Other locations", items: others },
+          ]
+        : [{ title: "", items: shown }];
 
     const send = async () => {
         if (!locationId) return setError("Please select a duty location first.");
@@ -60,7 +72,13 @@ export default function DutyPicker({
             const res = await authFetch(`${API}/duty-requests`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ date, teamName: team, locationId, employeeIds: picked }),
+                body: JSON.stringify({
+                    date,
+                    teamName: team,
+                    locationId,
+                    employeeIds: picked,
+                    collar,
+                }),
             });
             const json = await res.json();
             if (!res.ok || !json.success) throw new Error(json.message);
@@ -103,12 +121,19 @@ export default function DutyPicker({
                 <h3 style={{ margin: "0 0 10px", fontSize: 17 }}>
                     Request staff for {team} ({date})
                 </h3>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
+                    Duty location (where they will work)
+                </div>
                 <select
                     value={locationId}
-                    onChange={(e) => setLocationId(e.target.value)}
+                    aria-label="Duty location"
+                    onChange={(e) => {
+                        setLocationId(e.target.value);
+                        setError("");
+                    }}
                     style={{ width: "100%", padding: 8, marginBottom: 10 }}
                 >
-                    <option value="">Duty location</option>
+                    <option value="">Select duty location</option>
                     {locations.map((l) => (
                         <option key={l.id} value={String(l.id)}>
                             {l.name}
@@ -125,40 +150,61 @@ export default function DutyPicker({
                               : "No one is available."}
                     </div>
                 )}
-                {list.map((p) => (
-                    <label
-                        key={p.id}
-                        style={{
-                            display: "flex",
-                            gap: 8,
-                            padding: "8px 10px",
-                            marginBottom: 6,
-                            border: "1px solid #e5e7eb",
-                            borderRadius: 8,
-                            cursor: "pointer",
-                        }}
-                    >
-                        <input
-                            type="checkbox"
-                            checked={picked.includes(p.id)}
-                            onChange={() =>
-                                setPicked((prev) =>
-                                    prev.includes(p.id)
-                                        ? prev.filter((x) => x !== p.id)
-                                        : [...prev, p.id]
-                                )
-                            }
-                        />
-                        <span>
-                            {p.name}
-                            <span style={{ display: "block", fontSize: 12, color: "#6b7280" }}>
-                                {p.team}
-                                {p.locationName ? `, ${p.locationName}` : ""} · Manager:{" "}
-                                {p.managerName}
-                            </span>
-                        </span>
-                    </label>
+                {groups.map((g) => (
+                    <div key={g.title}>
+                        {g.title && (
+                            <div style={{ fontSize: 12, fontWeight: 600, margin: "8px 0 4px" }}>
+                                {g.title}
+                            </div>
+                        )}
+                        {g.title && !g.items.length && (
+                            <p style={{ fontSize: 12, color: "#6b7280", margin: "0 0 6px" }}>
+                                No one here.
+                            </p>
+                        )}
+                        {g.items.map((p) => (
+                            <label
+                                key={p.id}
+                                style={{
+                                    display: "flex",
+                                    gap: 8,
+                                    padding: "8px 10px",
+                                    marginBottom: 6,
+                                    border: "1px solid #e5e7eb",
+                                    borderRadius: 8,
+                                    cursor: "pointer",
+                                }}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={picked.includes(p.id)}
+                                    onChange={() =>
+                                        setPicked((prev) =>
+                                            prev.includes(p.id)
+                                                ? prev.filter((x) => x !== p.id)
+                                                : [...prev, p.id]
+                                        )
+                                    }
+                                />
+                                <span>
+                                    {p.name}
+                                    <span
+                                        style={{ display: "block", fontSize: 12, color: "#6b7280" }}
+                                    >
+                                        {p.team}
+                                        {p.locationName ? `, ${p.locationName}` : ""} · Manager:{" "}
+                                        {p.managerName}
+                                    </span>
+                                </span>
+                            </label>
+                        ))}
+                    </div>
                 ))}
+                {needed > 0 && picked.length > needed && (
+                    <p style={{ color: "#92400E", fontSize: 13 }}>
+                        You need {needed}, you have selected {picked.length}.
+                    </p>
+                )}
                 {error && <p style={{ color: "#dc2626" }}>{error}</p>}
                 <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                     <button type="button" onClick={onClose} style={{ padding: "8px 14px" }}>

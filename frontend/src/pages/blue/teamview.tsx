@@ -15,6 +15,7 @@ import { ui, STATUS_META, useIsMobileBlue } from "./ui";
 const API_BASE = import.meta.env.VITE_API_URL;
 import DutyPicker from "./dutypicker";
 import DutyRequests from "./dutyrequests";
+import DutyHistory from "./dutyhistory";
 
 const todayYmd = () => {
     const d = new Date();
@@ -292,7 +293,7 @@ function SkeletonCard() {
     );
 }
 
-export default function BlueTeamView() {
+export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "BLUE" }) {
     const isMobile = useIsMobileBlue();
     const role = getCurrentUser()?.role || "";
     const canManage = ["SUPER_ADMIN", "OPS_MANAGER", "PROCESS_LEAD"].includes(role);
@@ -322,9 +323,12 @@ export default function BlueTeamView() {
         setLoading(true);
         setError("");
         try {
-            const res = await authFetch(`${API_BASE}/api/blue/team-view?date=${date}`, {
-                cache: "no-store",
-            });
+            const res = await authFetch(
+                `${API_BASE}/api/blue/team-view?date=${date}&collar=${collar}`,
+                {
+                    cache: "no-store",
+                }
+            );
             const json = await res.json();
             if (!res.ok || json.success === false)
                 throw new Error(json.message || "Failed to load");
@@ -334,7 +338,7 @@ export default function BlueTeamView() {
         } finally {
             setLoading(false);
         }
-    }, [date]);
+    }, [date, collar]);
 
     useEffect(() => {
         load();
@@ -385,16 +389,30 @@ export default function BlueTeamView() {
         return m;
     }, [data]);
 
-    // present headcount per team across ALL managers (not affected by filters)
+    // employee id -> team they are on emergency duty for on this date
+    const dutyTeamById = useMemo(
+        () => new Map((data?.duties || []).map((d) => [String(d.employeeId), d.team])),
+        [data]
+    );
+
+    // who is really working in each team today, across ALL managers (not affected
+    // by filters): own present people, minus those lent out, plus those borrowed
     const presentByTeam = useMemo(() => {
         const m = new Map<string, number>();
-        (data?.people || []).forEach((p) => {
-            if (isAway(p.status)) return;
-            const k = p.team.toLowerCase();
+        const add = (team: string) => {
+            const k = team.toLowerCase();
             m.set(k, (m.get(k) || 0) + 1);
+        };
+        const away = new Set<string>();
+        (data?.people || []).forEach((p) => {
+            if (isAway(p.status)) away.add(String(p.id));
+            else if (!dutyTeamById.has(String(p.id))) add(p.team);
+        });
+        (data?.duties || []).forEach((d) => {
+            if (!away.has(String(d.employeeId))) add(d.team);
         });
         return m;
-    }, [data]);
+    }, [data, dutyTeamById]);
 
     const allTeams = useMemo(() => {
         const set = new Set<string>();
@@ -429,16 +447,14 @@ export default function BlueTeamView() {
             const res = await authFetch(`${API_BASE}/api/blue/team-requirements`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ teamName: team, requiredCount: count }),
+                body: JSON.stringify({ teamName: team, requiredCount: count, collar }),
             });
             const json = await res.json();
             if (!res.ok || json.success === false) throw new Error(json.message || "Failed");
             flash(`Requirement for ${team} saved.`);
             load();
             // need poori nahi hai to turant banda chunne ka box
-            const have =
-                (presentByTeam.get(team.toLowerCase()) || 0) +
-                (data?.duties || []).filter((d) => d.team === team).length;
+            const have = presentByTeam.get(team.toLowerCase()) || 0;
             if (canMark && count > have) setPickTeam(team);
         } catch (e: any) {
             setError(e?.message || "Could not save requirement.");
@@ -646,8 +662,14 @@ export default function BlueTeamView() {
         const need = isStandby ? undefined : required.get(team.toLowerCase());
         const present = presentByTeam.get(team.toLowerCase()) || 0;
         const short = need !== undefined ? need - present : null;
-        const presentHere = people.filter((x) => !isAway(x.status)).length;
-        const awayHere = people.length - presentHere;
+        const awayHere = people.filter((x) => isAway(x.status)).length;
+        const presentHere = people.filter(
+            (x) => !isAway(x.status) && !dutyTeamById.has(String(x.id))
+        ).length;
+        // the same team name can have one card per manager: the need and count are
+        // for the whole team, and borrowed people are listed on the first card only
+        const sameTeamCards = byManager.filter(([, m]) => m.teams.has(team));
+        const isFirstCard = isStandby || groupKey === `${sameTeamCards[0]?.[0]}::${team}`;
         const hasNeed = need !== undefined && need > 0;
         const pct = hasNeed
             ? Math.min(100, Math.round((present / need!) * 100))
@@ -807,6 +829,7 @@ export default function BlueTeamView() {
                             {hasNeed
                                 ? `${present} of ${need} needed`
                                 : `${presentHere} of ${people.length} present`}
+                            {hasNeed && sameTeamCards.length > 1 && " (all managers)"}
                             {awayHere > 0 && (
                                 <span style={{ color: "#B91C1C", marginLeft: 8 }}>
                                     {awayHere} absent
@@ -860,20 +883,30 @@ export default function BlueTeamView() {
 
                 {/* kaun present / absent: bina khole dikhe */}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                    {people.map((p) => (
-                        <span
-                            key={p.id}
-                            style={
-                                isAway(p.status)
-                                    ? chip("#FEE2E2", "#B91C1C")
-                                    : chip("#DCFCE7", "#166534")
-                            }
-                        >
-                            {p.name} · {isAway(p.status) ? "Absent" : "Present"}
-                        </span>
-                    ))}
+                    {people.map((p) => {
+                        const lentTo = dutyTeamById.get(String(p.id));
+                        return (
+                            <span
+                                key={p.id}
+                                style={
+                                    isAway(p.status)
+                                        ? chip("#FEE2E2", "#B91C1C")
+                                        : lentTo
+                                          ? chip("#F3F4F6", "#4B5563")
+                                          : chip("#DCFCE7", "#166534")
+                                }
+                            >
+                                {p.name} ·{" "}
+                                {isAway(p.status)
+                                    ? "Absent"
+                                    : lentTo
+                                      ? `On duty in ${lentTo}`
+                                      : "Present"}
+                            </span>
+                        );
+                    })}
                     {(data?.duties || [])
-                        .filter((d) => d.team === team)
+                        .filter((d) => isFirstCard && d.team === team)
                         .map((d) => (
                             <span key={d.employeeId} style={chip("#FEF3C7", "#92400E")}>
                                 + {d.name} (emergency duty
@@ -1178,10 +1211,7 @@ export default function BlueTeamView() {
                                 const away = members.filter((p) => isAway(p.status));
                                 const need =
                                     data.requirements.find((r) => r.team === team)?.required || 0;
-                                const have =
-                                    members.length -
-                                    away.length +
-                                    (data.duties || []).filter((d) => d.team === team).length;
+                                const have = presentByTeam.get(team.toLowerCase()) || 0;
                                 return {
                                     team,
                                     managers: [
@@ -1373,10 +1403,17 @@ export default function BlueTeamView() {
                             </details>
                         );
                     })()}
+                <DutyHistory />
                 <DutyRequests refresh={data} onDecided={load} />
                 {pickTeam && data && (
                     <DutyPicker
                         team={pickTeam}
+                        collar={collar}
+                        needed={Math.max(
+                            0,
+                            (required.get(pickTeam.toLowerCase()) || 0) -
+                                (presentByTeam.get(pickTeam.toLowerCase()) || 0)
+                        )}
                         date={date}
                         onClose={() => setPickTeam("")}
                         onDone={(message) => {
@@ -1452,6 +1489,7 @@ export default function BlueTeamView() {
             {moving && (
                 <MoveModal
                     person={moving}
+                    collar={collar}
                     teams={allTeams}
                     locations={data?.locations || []}
                     roles={data?.roles || []}
@@ -1470,6 +1508,7 @@ export default function BlueTeamView() {
 
 function MoveModal({
     person,
+    collar,
     teams,
     locations,
     roles,
@@ -1478,6 +1517,7 @@ function MoveModal({
     onDone,
 }: {
     person: Person;
+    collar: "WHITE" | "BLUE";
     teams: string[];
     locations: Loc[];
     roles: string[];
@@ -1498,13 +1538,13 @@ function MoveModal({
         setSaving(true);
         setErr("");
         try {
-            const body: Record<string, unknown> = {};
+            const body: Record<string, unknown> = { collar };
             if (finalTeam !== (person.team === "Unassigned" ? "" : person.team))
                 body.team = finalTeam;
             if (locationId !== (person.locationId || "")) body.locationId = locationId || null;
             const before = [...(person.alsoTrainedIn || [])].sort().join("|");
             if ([...trained].sort().join("|") !== before) body.alsoTrainedIn = trained;
-            if (Object.keys(body).length === 0) {
+            if (Object.keys(body).length === 1) {
                 onClose();
                 return;
             }
@@ -1582,51 +1622,57 @@ function MoveModal({
                     ))}
                 </select>
 
-                <label style={{ fontSize: fontSize.sm, fontWeight: fontWeight.medium }}>
-                    Also trained in (cross-training)
-                </label>
-                <p style={{ ...ui.sub, margin: "2px 0 6px" }}>
-                    Other roles {person.name} can also do. Allocators see their services first under
-                    Extra duty.
-                </p>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
-                    {roles
-                        .filter(
-                            (r) =>
-                                r.trim().toLowerCase() !==
-                                (person.designation || "").trim().toLowerCase()
-                        )
-                        .map((r) => {
-                            const on = trained.includes(r);
-                            return (
-                                <button
-                                    key={r}
-                                    type="button"
-                                    aria-pressed={on}
-                                    onClick={() =>
-                                        setTrained((t) =>
-                                            on ? t.filter((x) => x !== r) : [...t, r]
-                                        )
-                                    }
-                                    style={{
-                                        border: `1px solid ${on ? "#047857" : "#CBD5E1"}`,
-                                        background: on ? "#ECFDF5" : "#fff",
-                                        color: on ? "#047857" : "#334155",
-                                        borderRadius: 999,
-                                        padding: "4px 10px",
-                                        fontSize: fontSize.sm,
-                                        cursor: "pointer",
-                                    }}
-                                >
-                                    {on ? "✓ " : "+ "}
-                                    {r}
-                                </button>
-                            );
-                        })}
-                    {roles.length === 0 && (
-                        <span style={ui.sub}>No roles with services mapped yet.</span>
-                    )}
-                </div>
+                {collar === "BLUE" && (
+                    <>
+                        <label style={{ fontSize: fontSize.sm, fontWeight: fontWeight.medium }}>
+                            Also trained in (cross-training)
+                        </label>
+                        <p style={{ ...ui.sub, margin: "2px 0 6px" }}>
+                            Other roles {person.name} can also do. Allocators see their services
+                            first under Extra duty.
+                        </p>
+                        <div
+                            style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}
+                        >
+                            {roles
+                                .filter(
+                                    (r) =>
+                                        r.trim().toLowerCase() !==
+                                        (person.designation || "").trim().toLowerCase()
+                                )
+                                .map((r) => {
+                                    const on = trained.includes(r);
+                                    return (
+                                        <button
+                                            key={r}
+                                            type="button"
+                                            aria-pressed={on}
+                                            onClick={() =>
+                                                setTrained((t) =>
+                                                    on ? t.filter((x) => x !== r) : [...t, r]
+                                                )
+                                            }
+                                            style={{
+                                                border: `1px solid ${on ? "#047857" : "#CBD5E1"}`,
+                                                background: on ? "#ECFDF5" : "#fff",
+                                                color: on ? "#047857" : "#334155",
+                                                borderRadius: 999,
+                                                padding: "4px 10px",
+                                                fontSize: fontSize.sm,
+                                                cursor: "pointer",
+                                            }}
+                                        >
+                                            {on ? "✓ " : "+ "}
+                                            {r}
+                                        </button>
+                                    );
+                                })}
+                            {roles.length === 0 && (
+                                <span style={ui.sub}>No roles with services mapped yet.</span>
+                            )}
+                        </div>
+                    </>
+                )}
 
                 {err && <div style={ui.error}>{err}</div>}
 

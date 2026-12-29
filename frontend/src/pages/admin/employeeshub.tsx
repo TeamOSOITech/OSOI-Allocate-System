@@ -1,7 +1,8 @@
-// /employees: the employee list and the agent-based Team View on one page.
+// /employees: the employee list and the Team View on one page.
 import { lazy, Suspense } from "react";
 import type { CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useCollarMode } from "../../context/collarmode";
 import { getCurrentUser } from "../../utils/auth";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import Employees from "./employees";
@@ -19,11 +20,12 @@ const TEAM_VIEW_ROLES = [
 
 const TABS = [
     { view: "list", label: "Employees", icon: "ti-users" },
-    { view: "teams", label: "Agent teams", icon: "ti-users-group" },
+    { view: "teams", label: "", icon: "ti-users-group" }, // label follows work mode
 ];
 
 export default function EmployeesHub() {
     const [params, setParams] = useSearchParams();
+    const { mode } = useCollarMode();
     const canSeeTeams = TEAM_VIEW_ROLES.includes(getCurrentUser()?.role || "");
 
     // everyone else keeps the plain Employees page
@@ -47,7 +49,7 @@ export default function EmployeesHub() {
                         }
                     >
                         <i className={`ti ${t.icon}`} aria-hidden="true" />
-                        {t.label}
+                        {t.label || (mode === "BLUE" ? "Agent teams" : "Service teams")}
                     </button>
                 ))}
             </nav>
@@ -62,7 +64,7 @@ export default function EmployeesHub() {
             >
                 {active === "teams" ? (
                     <Suspense fallback={<p style={s.loading}>Loading teams…</p>}>
-                        <BlueTeamView />
+                        <BlueTeamView key={mode} collar={mode} />
                     </Suspense>
                 ) : (
                     <Employees />
