@@ -41,7 +41,7 @@ export default function DutyPicker({
                 setPeople(json.data.people);
                 setLocations(json.data.locations);
             })
-            .catch((e) => setError(e?.message || "List load nahi hui."));
+            .catch((e) => setError(e?.message || "Could not load the staff list."));
     }, [date, team]);
 
     const free = (people || []).filter((p) => p.free);
@@ -53,7 +53,7 @@ export default function DutyPicker({
     );
 
     const send = async () => {
-        if (!locationId) return setError("Pehle location chuniye.");
+        if (!locationId) return setError("Please select a duty location first.");
         setBusy(true);
         setError("");
         try {
@@ -64,9 +64,9 @@ export default function DutyPicker({
             });
             const json = await res.json();
             if (!res.ok || !json.success) throw new Error(json.message);
-            onDone(json.sent ? "Request manager ko bhej di gayi." : "Duty assign ho gayi.");
+            onDone(json.sent ? "Request sent to the manager." : "Duty assigned.");
         } catch (e: any) {
-            setError(e?.message || "Request nahi gayi.");
+            setError(e?.message || "Could not send the request.");
             setBusy(false);
         }
     };
@@ -121,8 +121,8 @@ export default function DutyPicker({
                         {free.length
                             ? "Available staff"
                             : people.length
-                              ? "Koi free nahi hai. Sab present staff:"
-                              : "Koi available nahi hai."}
+                              ? "No one is free. All present staff:"
+                              : "No one is available."}
                     </div>
                 )}
                 {list.map((p) => (

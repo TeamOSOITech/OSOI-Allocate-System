@@ -1148,6 +1148,216 @@ export default function BlueTeamView() {
             <div aria-live="polite">
                 {error && <div style={ui.error}>{error}</div>}
                 {notice && <div style={ui.ok}>{notice}</div>}
+                {data &&
+                    (() => {
+                        // ek nazar mein: kis team mein kaun leave par, kitne log chahiye
+                        const teams = new Map<string, Person[]>();
+                        data.people.forEach((p) =>
+                            teams.set(p.team, [...(teams.get(p.team) || []), p])
+                        );
+                        data.requirements.forEach((r) => {
+                            if (r.required > 0 && !teams.has(r.team)) teams.set(r.team, []);
+                        });
+                        const rows = [...teams]
+                            .map(([team, members]) => {
+                                const away = members.filter((p) => isAway(p.status));
+                                const need =
+                                    data.requirements.find((r) => r.team === team)?.required || 0;
+                                const have =
+                                    members.length -
+                                    away.length +
+                                    (data.duties || []).filter((d) => d.team === team).length;
+                                return {
+                                    team,
+                                    managers: [
+                                        ...new Set(
+                                            members.map((p) => p.managerName).filter(Boolean)
+                                        ),
+                                    ].join(", "),
+                                    away: away.map((p) => p.name),
+                                    short: Math.max(0, need - have),
+                                };
+                            })
+                            .filter((r) => r.away.length || r.short)
+                            .sort((x, y) => y.short - x.short);
+                        if (!rows.length) return null;
+                        const cell = {
+                            padding: "12px 18px",
+                            borderTop: "1px solid #EEF0F6",
+                            textAlign: "left" as const,
+                            verticalAlign: "middle" as const,
+                        };
+                        const head = {
+                            ...cell,
+                            padding: "9px 18px",
+                            background: "#F8F9FD",
+                            color: "#6B7280",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            letterSpacing: 0.6,
+                            textTransform: "uppercase" as const,
+                        };
+                        const pill = (bg: string, color: string) => ({
+                            display: "inline-block",
+                            padding: "4px 11px",
+                            borderRadius: 999,
+                            background: bg,
+                            color,
+                            fontSize: 12,
+                            fontWeight: 600,
+                        });
+                        const shortTotal = rows.reduce((n, r) => n + r.short, 0);
+                        // band rehta hai, button dabane par table khulti hai
+                        return (
+                            <details style={{ marginBottom: 18, textAlign: "left" }}>
+                                <summary
+                                    style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 10,
+                                        padding: "10px 16px",
+                                        border: "1px solid #E7E9F3",
+                                        borderRadius: 12,
+                                        background: "#fff",
+                                        boxShadow: "0 2px 8px rgba(31, 41, 90, 0.08)",
+                                        cursor: "pointer",
+                                        fontSize: 14,
+                                        fontWeight: 700,
+                                        color: "#1F1F5C",
+                                        listStyle: "none",
+                                    }}
+                                >
+                                    <i
+                                        className="ti ti-clipboard-list"
+                                        aria-hidden="true"
+                                        style={{ fontSize: 18 }}
+                                    />
+                                    Attention needed
+                                    <span
+                                        style={
+                                            shortTotal
+                                                ? pill("#FEE2E2", "#B91C1C")
+                                                : pill("#DCFCE7", "#166534")
+                                        }
+                                    >
+                                        {shortTotal
+                                            ? `${shortTotal} staff required`
+                                            : "All requirements met"}
+                                    </span>
+                                    <i className="ti ti-chevron-down" aria-hidden="true" />
+                                </summary>
+                                <div
+                                    style={{
+                                        marginTop: 10,
+                                        background: "#fff",
+                                        border: "1px solid #E7E9F3",
+                                        borderRadius: 16,
+                                        boxShadow: "0 4px 16px rgba(31, 41, 90, 0.06)",
+                                        overflow: "hidden",
+                                    }}
+                                >
+                                    <div style={{ overflowX: "auto" }}>
+                                        <table
+                                            style={{
+                                                width: "100%",
+                                                borderCollapse: "collapse",
+                                                fontSize: 13,
+                                            }}
+                                        >
+                                            <thead>
+                                                <tr>
+                                                    {[
+                                                        "Team",
+                                                        "Manager",
+                                                        "On leave / absent",
+                                                        "Status",
+                                                    ].map((h) => (
+                                                        <th key={h} style={head}>
+                                                            {h}
+                                                        </th>
+                                                    ))}
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {rows.map((r) => (
+                                                    <tr key={r.team}>
+                                                        <td
+                                                            style={{
+                                                                ...cell,
+                                                                fontWeight: 700,
+                                                                color: "#1F1F5C",
+                                                            }}
+                                                        >
+                                                            {r.team}
+                                                        </td>
+                                                        <td style={{ ...cell, color: "#374151" }}>
+                                                            {r.managers || "-"}
+                                                        </td>
+                                                        <td style={cell}>
+                                                            {!r.away.length ? (
+                                                                <span style={{ color: "#9CA3AF" }}>
+                                                                    None
+                                                                </span>
+                                                            ) : (
+                                                                <div style={{ color: "#B91C1C" }}>
+                                                                    {r.away.slice(0, 3).join(", ")}
+                                                                    {r.away.length > 3 && (
+                                                                        <details
+                                                                            style={{
+                                                                                display: "inline",
+                                                                            }}
+                                                                        >
+                                                                            <summary
+                                                                                style={{
+                                                                                    display:
+                                                                                        "inline-block",
+                                                                                    marginLeft: 6,
+                                                                                    cursor: "pointer",
+                                                                                    listStyle:
+                                                                                        "none",
+                                                                                    color: "#3730A3",
+                                                                                    fontWeight: 600,
+                                                                                }}
+                                                                            >
+                                                                                +{r.away.length - 3}{" "}
+                                                                                more
+                                                                            </summary>
+                                                                            <div
+                                                                                style={{
+                                                                                    marginTop: 4,
+                                                                                }}
+                                                                            >
+                                                                                {r.away
+                                                                                    .slice(3)
+                                                                                    .join(", ")}
+                                                                            </div>
+                                                                        </details>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                        <td style={cell}>
+                                                            <span
+                                                                style={
+                                                                    r.short
+                                                                        ? pill("#FEE2E2", "#B91C1C")
+                                                                        : pill("#DCFCE7", "#166534")
+                                                                }
+                                                            >
+                                                                {r.short
+                                                                    ? `Short by ${r.short}`
+                                                                    : "Fully staffed"}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </details>
+                        );
+                    })()}
                 <DutyRequests refresh={data} onDecided={load} />
                 {pickTeam && data && (
                     <DutyPicker

@@ -895,12 +895,10 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
       (Array.isArray(employeeIds) ? employeeIds : []).map(String),
     );
     if (!team || !ids.size || !isIsoDate(date) || date < todayYmdInAppTz()) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Pick people and a date from today onwards.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Pick people and a date from today onwards.",
+      });
     }
     const [people, locations] = await Promise.all([
       employeesService.fetchAllEmployees(orgId, "BLUE"),
@@ -944,14 +942,12 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
         );
         continue;
       }
-      const { error } = await supabase
-        .from("blue_duty_requests")
-        .insert({
-          ...base,
-          approver_email: manager,
-          members,
-          status: "PENDING",
-        });
+      const { error } = await supabase.from("blue_duty_requests").insert({
+        ...base,
+        approver_email: manager,
+        members,
+        status: "PENDING",
+      });
       if (error) throw error;
       sent += 1;
     }

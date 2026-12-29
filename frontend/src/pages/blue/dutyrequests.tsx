@@ -27,7 +27,7 @@ export default function DutyRequests({
         authFetch(API, { cache: "no-store" })
             .then((res) => res.json())
             .then((json) => json.success && setData(json.data))
-            .catch(() => setError("Requests load nahi hui."));
+            .catch(() => setError("Could not load requests."));
     }, []);
     useEffect(load, [load, refresh]);
 
@@ -39,7 +39,7 @@ export default function DutyRequests({
             body: JSON.stringify({ approve }),
         });
         const json = await res.json().catch(() => ({}));
-        if (!json.success) setError(json.message || "Save nahi hua.");
+        if (!json.success) setError(json.message || "Could not save.");
         load();
         onDecided();
     };
@@ -59,8 +59,8 @@ export default function DutyRequests({
             {error && <p style={{ color: "#dc2626" }}>{error}</p>}
             {data.incoming.map((r) => (
                 <div key={r.id} style={{ ...card, borderColor: "#f59e0b" }}>
-                    <b>{r.from}</b> ko {r.date} par <b>{r.team}</b> ({r.place}) ke liye{" "}
-                    {r.members.length} log chahiye: {r.members.join(", ")}
+                    <b>{r.from}</b> needs {r.members.length} staff for <b>{r.team}</b> ({r.place})
+                    on {r.date}: {r.members.join(", ")}
                     <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
                         <button
                             type="button"
@@ -93,7 +93,7 @@ export default function DutyRequests({
             ))}
             {data.sent.map((r) => (
                 <div key={`s${r.id}`} style={card}>
-                    Aapki request: {r.team}, {r.date}: {r.members.join(", ")} · <b>{r.status}</b>
+                    Your request: {r.team}, {r.date}: {r.members.join(", ")} · <b>{r.status}</b>
                 </div>
             ))}
         </div>
