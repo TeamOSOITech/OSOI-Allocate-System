@@ -116,7 +116,7 @@ router.get("/", async (req, res) => {
             .order("name", { ascending: true }),
           supabase
             .from("teams")
-            .select("id,name")
+            .select("*")
             .eq("organization_id", orgId)
             .order("name", { ascending: true }),
           supabase
@@ -181,7 +181,32 @@ router.get("/", async (req, res) => {
         (designations || []).forEach((d) => link(d.name, d.department));
         rows.forEach((r) => link(r["Designation"], r["Department"]));
 
+        // Teams bhi work type ke hisaab se alag
+        const agentTeams = mergeDistinct(
+          (teams || [])
+            .filter((t) => t.collar_type === "BLUE")
+            .map((t) => t.name),
+          rows
+            .filter((r) => r.collar_type === "BLUE")
+            .map((r) => r["Worked In Teams"]),
+        );
+        const agentTeamKeys = new Set(agentTeams.map(key));
+        const serviceTeams = mergeDistinct(
+          (teams || [])
+            .filter(
+              (t) =>
+                t.collar_type === "WHITE" ||
+                (!t.collar_type && !agentTeamKeys.has(key(t.name))),
+            )
+            .map((t) => t.name),
+          rows
+            .filter((r) => r.collar_type !== "BLUE")
+            .map((r) => r["Worked In Teams"]),
+        );
+
         return {
+          agentTeams,
+          serviceTeams,
           designationDepartments,
           departments: mergeDistinct(
             (departments || []).map((d) => d.name),
@@ -248,7 +273,7 @@ router.post(
       }
 
       const collar =
-        table === "designations"
+        table === "designations" || table === "teams"
           ? String(req.body.collarType || "").toUpperCase() === "BLUE"
             ? "BLUE"
             : "WHITE"
@@ -256,7 +281,9 @@ router.post(
       const row = { name: trimmed, organization_id: orgId };
       const insert = (values) =>
         supabase.from(table).insert(values).select().single();
-      const department = String(req.body.department || "")
+      const department = String(
+        (table === "designations" && req.body.department) || "",
+      )
         .trim()
         .slice(0, 100);
       const extra = collar

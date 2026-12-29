@@ -636,7 +636,13 @@ export default function BlueTeamView() {
         );
     };
 
-    const renderTeam = (team: string, people: Person[], groupKey: string, isStandby = false) => {
+    const renderTeam = (
+        team: string,
+        people: Person[],
+        groupKey: string,
+        isStandby = false,
+        managerName = ""
+    ) => {
         const need = isStandby ? undefined : required.get(team.toLowerCase());
         const present = presentByTeam.get(team.toLowerCase()) || 0;
         const short = need !== undefined ? need - present : null;
@@ -682,6 +688,8 @@ export default function BlueTeamView() {
                 className="tv-card"
                 style={{
                     ...teamCard,
+                    display: "flex",
+                    flexDirection: "column",
                     ...(isStandby ? { background: "#FFFBEB", borderColor: "#FDE68A" } : {}),
                 }}
             >
@@ -725,6 +733,7 @@ export default function BlueTeamView() {
                         </div>
                         <div style={{ fontSize: fontSize.xs, color: MUTED }}>
                             {people.length} {people.length === 1 ? "person" : "people"}
+                            {managerName && ` · Manager: ${managerName}`}
                         </div>
                     </div>
                     {!isStandby &&
@@ -886,7 +895,8 @@ export default function BlueTeamView() {
                     )}
                 </div>
 
-                {/* View all - same place on every card */}
+                {/* View all hamesha card ke neeche */}
+                <div style={{ flex: 1 }} />
                 {!forceOpen && (
                     <button
                         type="button"
@@ -970,8 +980,11 @@ export default function BlueTeamView() {
     const teamGrid: CSSProperties = {
         display: "grid",
         gap: 14,
-        alignItems: "start",
-        gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(340px, 420px))",
+        alignItems: "stretch", // ek row ke cards barabar height
+        // ek row mein 4 cards; chhoti screen par apne aap kam
+        gridTemplateColumns: isMobile
+            ? "1fr"
+            : "repeat(auto-fill, minmax(max(250px, calc((100% - 42px) / 4)), 1fr))",
     };
 
     const nothingMatches = !loading && !!data && data.people.length > 0 && visible.length === 0;
@@ -981,6 +994,8 @@ export default function BlueTeamView() {
             style={{
                 ...(isMobile ? ui.pageMobile : ui.page),
                 background: "linear-gradient(180deg,#F1F6FF 0%,#FFFFFF 380px)",
+                // flex parent page ko dabaye nahi, warna neeche patti dikhti hai
+                flexShrink: 0,
             }}
         >
             <style>{TV_CSS}</style>
@@ -1421,31 +1436,18 @@ export default function BlueTeamView() {
                 </section>
             )}
 
-            {data &&
-                byManager.map(([key, m]) => (
-                    <section key={key} style={{ marginBottom: 24 }}>
-                        {sectionTitle(
-                            "ti-user-star",
-                            m.name,
-                            <span
-                                style={{
-                                    fontSize: fontSize.sm,
-                                    color: MUTED,
-                                    fontWeight: fontWeight.regular,
-                                }}
-                            >
-                                — {[...m.teams.values()].reduce((n, l) => n + l.length, 0)} people
-                            </span>
-                        )}
-                        <div style={teamGrid}>
-                            {[...m.teams.entries()]
-                                .sort((a, b) => a[0].localeCompare(b[0]))
-                                .map(([team, people]) =>
-                                    renderTeam(team, people, `${key}::${team}`)
-                                )}
-                        </div>
-                    </section>
-                ))}
+            {/* saari teams ek hi grid mein; manager ka naam card par */}
+            {data && (
+                <div style={{ ...teamGrid, marginBottom: 24 }}>
+                    {byManager.flatMap(([key, m]) =>
+                        [...m.teams.entries()]
+                            .sort((a, b) => a[0].localeCompare(b[0]))
+                            .map(([team, people]) =>
+                                renderTeam(team, people, `${key}::${team}`, false, m.name)
+                            )
+                    )}
+                </div>
+            )}
 
             {moving && (
                 <MoveModal

@@ -544,7 +544,16 @@ export default function AddUser() {
         const k = isAgent ? "BLUE" : "WHITE";
         setDesignationLists((all) => ({ ...all, [k]: update(all[k]) }));
     };
-    const [teamsOptions, setTeamsOptions] = useState<string[]>([]);
+    // Teams bhi Agent / Service ke hisaab se alag
+    const [teamLists, setTeamLists] = useState<{ BLUE: string[]; WHITE: string[] }>({
+        BLUE: [],
+        WHITE: [],
+    });
+    const teamsOptions = teamLists[isAgent ? "BLUE" : "WHITE"];
+    const setTeamsOptions = (update: (prev: string[]) => string[]) => {
+        const k = isAgent ? "BLUE" : "WHITE";
+        setTeamLists((all) => ({ ...all, [k]: update(all[k]) }));
+    };
     const [optionsLoading, setOptionsLoading] = useState(true);
 
     useEffect(() => {
@@ -561,7 +570,10 @@ export default function AddUser() {
                     BLUE: data.agentDesignations || [],
                     WHITE: data.serviceDesignations || data.designations || [],
                 });
-                setTeamsOptions(data.teams || []);
+                setTeamLists({
+                    BLUE: data.agentTeams || [],
+                    WHITE: data.serviceTeams || data.teams || [],
+                });
 
                 // Custom Reporting Manager values added via the "+" control
                 // are persisted separately (reporting_managers table). They
@@ -1729,6 +1741,7 @@ export default function AddUser() {
                                                 setFormData((prev) => ({
                                                     ...prev,
                                                     designation: "",
+                                                    Teams: "",
                                                 }));
                                                 // the manager list differs per work type
                                                 setFormData((prev) => ({
