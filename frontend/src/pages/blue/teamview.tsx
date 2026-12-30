@@ -1086,7 +1086,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                 fontWeight: fontWeight.bold,
                             }}
                         >
-                            Working: {isStandby ? presentHere : present}
+                            Present: {isStandby ? presentHere : present}
                             {hasNeed && ` · Extra received: ${got} of ${need}`}
                             {spare > 0 && ` · Spare: ${spare}`}
                             {!isStandby && sameTeamCards.length > 1 && " (all managers)"}
@@ -1144,48 +1144,8 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     )}
                 </div>
 
-                {/* kaun present / absent: bina khole dikhe */}
+                {/* names are only under View all */}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                    {people.map((p) => {
-                        const lentTo = dutyTeamById.get(String(p.id));
-                        return (
-                            <span
-                                key={p.id}
-                                style={{
-                                    ...(isAway(p.status)
-                                        ? chip("#FEE2E2", "#B91C1C")
-                                        : lentTo
-                                          ? chip("#F3F4F6", "#4B5563")
-                                          : chip("#DCFCE7", "#166534")),
-                                    ...bigChip,
-                                }}
-                            >
-                                <i
-                                    className={`ti ${isAway(p.status) ? "ti-user-x" : lentTo ? "ti-briefcase" : "ti-users"}`}
-                                    aria-hidden="true"
-                                />
-                                {p.name} ·{" "}
-                                {isAway(p.status)
-                                    ? "Absent"
-                                    : lentTo
-                                      ? `On duty in ${lentTo}`
-                                      : "Present"}
-                            </span>
-                        );
-                    })}
-                    {(data?.duties || [])
-                        .filter(
-                            (d) =>
-                                !isStandby && isFirstCard && unitKey(d.team, d.locationId) === team
-                        )
-                        .map((d) => (
-                            <span
-                                key={d.employeeId}
-                                style={{ ...chip("#FEF3C7", "#92400E"), ...bigChip }}
-                            >
-                                + {d.name} (emergency duty)
-                            </span>
-                        ))}
                     {canMark && !isStandby && date >= todayYmd() && (
                         <button
                             type="button"
@@ -1247,6 +1207,24 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                 {isOpen && (
                     <div id={listId} style={{ marginTop: 8 }}>
                         {people.map(renderPerson)}
+                        {/* people borrowed from other teams for the day */}
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                            {(data?.duties || [])
+                                .filter(
+                                    (d) =>
+                                        !isStandby &&
+                                        isFirstCard &&
+                                        unitKey(d.team, d.locationId) === team
+                                )
+                                .map((d) => (
+                                    <span
+                                        key={d.employeeId}
+                                        style={{ ...chip("#FEF3C7", "#92400E"), ...bigChip }}
+                                    >
+                                        + {d.name} (emergency duty)
+                                    </span>
+                                ))}
+                        </div>
                     </div>
                 )}
             </div>
