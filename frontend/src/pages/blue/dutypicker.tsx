@@ -6,6 +6,7 @@ type P = {
     id: string;
     name: string;
     team: string;
+    designation: string;
     locationId: string | null;
     locationName: string;
     managerName: string;
@@ -18,6 +19,7 @@ export default function DutyPicker({
     date,
     collar,
     needed,
+    defaultLocationId,
     onDone,
     onClose,
 }: {
@@ -25,22 +27,30 @@ export default function DutyPicker({
     date: string;
     collar: "WHITE" | "BLUE";
     needed: number; // how many the team is short by (0 = not short / no target)
+    defaultLocationId: string;
     onDone: (message: string) => void;
     onClose: () => void;
 }) {
     const [people, setPeople] = useState<P[] | null>(null);
     const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
-    const [locationId, setLocationId] = useState("");
+    // what is typed in the location search box
+    const [query, setQuery] = useState<string | null>(null);
+    const [role, setRole] = useState("");
     const [picked, setPicked] = useState<string[]>([]);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
 
+    // location the search box currently points at ("" until a real one is typed)
+    const typed = (query ?? "").trim().toLowerCase();
+    const match = locations.find((l) =>
+        query === null ? String(l.id) === defaultLocationId : l.name.toLowerCase() === typed
+    );
+    const locationId = match ? String(match.id) : "";
+
     useEffect(() => {
         authFetch(
-            `${API}/duty-candidates?date=${date}&team=${encodeURIComponent(team)}&collar=${collar}`,
-            {
-                cache: "no-store",
-            }
+            `${API}/duty-candidates?date=${date}&team=${encodeURIComponent(team)}&collar=${collar}&locationId=${locationId}`,
+            { cache: "no-store" }
         )
             .then((res) => res.json())
             .then((json) => {
@@ -49,12 +59,14 @@ export default function DutyPicker({
                 setLocations(json.data.locations);
             })
             .catch((e) => setError(e?.message || "Could not load the staff list."));
-    }, [date, team, collar]);
+    }, [date, team, collar, locationId]);
 
-    const free = (people || []).filter((p) => p.free);
-    const shown = free.length ? free : people || [];
+    const roles = [...new Set((people || []).map((p) => p.designation).filter(Boolean))].sort();
+    const matching = (people || []).filter((p) => !role || p.designation === role);
+    const free = matching.filter((p) => p.free);
+    const shown = free.length ? free : matching;
     // once a duty location is picked: people based there first, then everyone else
-    const place = locations.find((l) => String(l.id) === locationId)?.name;
+    const place = match?.name;
     const local = shown.filter((p) => String(p.locationId) === locationId);
     const others = shown.filter((p) => String(p.locationId) !== locationId);
     const groups = place
@@ -62,7 +74,20 @@ export default function DutyPicker({
               { title: `Based in ${place}`, items: local },
               { title: "Other locations", items: others },
           ]
-        : [{ title: "", items: shown }];
+        : []; // no employees until a location is chosen
+
+    const toggle = (p: P) => {
+        if (picked.includes(p.id)) return setPicked(picked.filter((x) => x !== p.id));
+        if (
+            String(p.locationId) !== locationId &&
+            !window.confirm(
+                `${p.name} is from another location (${p.locationName || "no location"}). ` +
+                    `The duty is in ${place}. Do you want to continue?`
+            )
+        )
+            return;
+        setPicked([...picked, p.id]);
+    };
 
     const send = async () => {
         if (!locationId) return setError("Please select a duty location first.");
@@ -124,28 +149,48 @@ export default function DutyPicker({
                 <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                     Duty location (where they will work)
                 </div>
-                <select
-                    value={locationId}
+                <input
+                    list="duty-locations"
                     aria-label="Duty location"
+                    placeholder="Search location"
+                    value={query ?? match?.name ?? ""}
                     onChange={(e) => {
-                        setLocationId(e.target.value);
+                        setQuery(e.target.value);
+                        setPicked([]);
                         setError("");
+                    }}
+                    style={{ width: "100%", boxSizing: "border-box", padding: 8, marginBottom: 10 }}
+                />
+                <datalist id="duty-locations">
+                    {locations.map((l) => (
+                        <option key={l.id} value={l.name} />
+                    ))}
+                </datalist>
+                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
+                    Designation (optional)
+                </div>
+                <select
+                    aria-label="Designation"
+                    value={role}
+                    onChange={(e) => {
+                        setRole(e.target.value);
+                        setPicked([]);
                     }}
                     style={{ width: "100%", padding: 8, marginBottom: 10 }}
                 >
-                    <option value="">Select duty location</option>
-                    {locations.map((l) => (
-                        <option key={l.id} value={String(l.id)}>
-                            {l.name}
+                    <option value="">All designations</option>
+                    {roles.map((r) => (
+                        <option key={r} value={r}>
+                            {r}
                         </option>
                     ))}
                 </select>
                 {!people && !error && <p>Loading…</p>}
-                {people && (
+                {people && place && (
                     <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 8 }}>
                         {free.length
                             ? "Available staff"
-                            : people.length
+                            : matching.length
                               ? "No one is free. All present staff:"
                               : "No one is available."}
                     </div>
@@ -178,21 +223,15 @@ export default function DutyPicker({
                                 <input
                                     type="checkbox"
                                     checked={picked.includes(p.id)}
-                                    onChange={() =>
-                                        setPicked((prev) =>
-                                            prev.includes(p.id)
-                                                ? prev.filter((x) => x !== p.id)
-                                                : [...prev, p.id]
-                                        )
-                                    }
+                                    onChange={() => toggle(p)}
                                 />
                                 <span>
                                     {p.name}
                                     <span
                                         style={{ display: "block", fontSize: 12, color: "#6b7280" }}
                                     >
-                                        {p.team}
-                                        {p.locationName ? `, ${p.locationName}` : ""} · Manager:{" "}
+                                        {p.designation || "No role"} · {p.team} ·{" "}
+                                        <b>📍 {p.locationName || "No location"}</b> · Manager:{" "}
                                         {p.managerName}
                                     </span>
                                 </span>

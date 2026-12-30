@@ -45,12 +45,23 @@ type TeamView = {
     people: Person[];
     locations: Loc[];
     roles?: string[]; // every role with services mapped
-    requirements: { team: string; required: number }[];
-    duties?: { employeeId: string; name: string; team: string; locationName: string }[];
+    requirements: { team: string; required: number }[]; // extra people needed
+    spares?: { team: string; count: number }[]; // own people who can be lent
+    duties?: {
+        employeeId: string;
+        name: string;
+        team: string;
+        locationId: string | null;
+        locationName: string;
+    }[];
 };
 
 const isAway = (s: string) => s === "LEAVE" || s === "ABSENT";
 const NO_LOCATION = "No location";
+// teams are location wise: the same team name in two places is two teams
+const unitKey = (team: string, locationId?: string | null) => `${team}@@${locationId || ""}`;
+const unitName = (key: string) => key.split("@@")[0];
+const unitPlace = (key: string) => key.split("@@")[1] || "";
 
 // ---- design tokens ----
 const NAVY = "#1B2559";
@@ -193,56 +204,90 @@ function StatTile({
     value,
     bg,
     fg,
+    onClick,
+    note,
+    onNote,
 }: {
     icon: string;
     label: string;
     value: number;
     bg: string;
     fg: string;
+    onClick: () => void;
+    note?: string;
+    onNote?: () => void;
 }) {
     return (
-        <div
-            style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                background: "#fff",
-                border: `1px solid ${LINE}`,
-                borderRadius: radius.md,
-                padding: "12px 16px",
-                boxShadow: "0 1px 6px rgba(30,64,175,0.08)",
-            }}
-        >
-            <span
-                aria-hidden="true"
+        <div style={{ position: "relative", display: "flex" }}>
+            <button
+                type="button"
+                className="tv-card"
+                onClick={onClick}
+                aria-haspopup="dialog"
                 style={{
-                    flex: "0 0 40px",
-                    width: 40,
-                    height: 40,
-                    borderRadius: radius.md,
-                    background: bg,
-                    color: fg,
+                    width: "100%",
+                    fontFamily: "inherit",
+                    cursor: "pointer",
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: 20,
+                    gap: 12,
+                    background: "#fff",
+                    border: `1px solid ${LINE}`,
+                    borderRadius: radius.md,
+                    padding: "12px 16px",
+                    boxShadow: "0 1px 6px rgba(30,64,175,0.08)",
+                    minHeight: 92,
+                    alignItems: "flex-start",
                 }}
             >
-                <i className={`ti ${icon}`} />
-            </span>
-            <div style={{ textAlign: "left", minWidth: 0 }}>
-                <div
+                <span
+                    aria-hidden="true"
                     style={{
-                        fontSize: fontSize["5xl"],
-                        fontWeight: fontWeight.bold,
-                        color: NAVY,
-                        lineHeight: 1.05,
+                        flex: "0 0 40px",
+                        width: 40,
+                        height: 40,
+                        borderRadius: radius.md,
+                        background: bg,
+                        color: fg,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 20,
                     }}
                 >
-                    {value}
+                    <i className={`ti ${icon}`} />
+                </span>
+                <div style={{ textAlign: "left", minWidth: 0 }}>
+                    <div
+                        style={{
+                            fontSize: fontSize["5xl"],
+                            fontWeight: fontWeight.bold,
+                            color: NAVY,
+                            lineHeight: 1.05,
+                        }}
+                    >
+                        {value}
+                    </div>
+                    <div style={{ fontSize: fontSize.sm, color: MUTED, marginTop: 2 }}>{label}</div>
                 </div>
-                <div style={{ fontSize: fontSize.sm, color: MUTED, marginTop: 2 }}>{label}</div>
-            </div>
+            </button>
+            {note && (
+                <button
+                    type="button"
+                    onClick={onNote}
+                    aria-haspopup="dialog"
+                    style={{
+                        ...chip("#FEE2E2", "#991B1B"),
+                        position: "absolute",
+                        right: 12,
+                        bottom: 8,
+                        border: "1px solid #FCA5A5",
+                        fontFamily: "inherit",
+                        cursor: "pointer",
+                    }}
+                >
+                    {note}
+                </button>
+            )}
         </div>
     );
 }
@@ -308,6 +353,8 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
     const [search, setSearch] = useState("");
     const [moving, setMoving] = useState<Person | null>(null);
     const [pickTeam, setPickTeam] = useState("");
+    // which summary tile's popup is open
+    const [tile, setTile] = useState<"" | "people" | "present" | "away" | "need" | "short">("");
     const dateRef = useRef<HTMLInputElement>(null);
     // which team cards have "View all" open (key = manager::team)
     const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -332,7 +379,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
             const json = await res.json();
             if (!res.ok || json.success === false)
                 throw new Error(json.message || "Failed to load");
-            setData(json.data);
+            setData(json.data); // the server already sends only this date's Need
         } catch (e: any) {
             setError(e?.message || "Failed to load team view.");
         } finally {
@@ -377,21 +424,30 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                 if (!managers.has(key))
                     managers.set(key, { name: p.managerName, teams: new Map() });
                 const m = managers.get(key)!;
-                if (!m.teams.has(p.team)) m.teams.set(p.team, []);
-                m.teams.get(p.team)!.push(p);
+                const unit = unitKey(p.team, p.locationId);
+                if (!m.teams.has(unit)) m.teams.set(unit, []);
+                m.teams.get(unit)!.push(p);
             });
         return [...managers.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
     }, [visible, standbyKey]);
 
     const required = useMemo(() => {
         const m = new Map<string, number>();
-        (data?.requirements || []).forEach((r) => m.set(r.team.toLowerCase(), r.required));
+        (data?.requirements || [])
+            .filter((r) => r.team.includes("@@"))
+            .forEach((r) => m.set(r.team.toLowerCase(), r.required));
         return m;
     }, [data]);
 
     // employee id -> team they are on emergency duty for on this date
     const dutyTeamById = useMemo(
-        () => new Map((data?.duties || []).map((d) => [String(d.employeeId), d.team])),
+        () =>
+            new Map(
+                (data?.duties || []).map((d) => [
+                    String(d.employeeId),
+                    d.locationName ? `${d.team}, ${d.locationName}` : d.team,
+                ])
+            ),
         [data]
     );
 
@@ -406,18 +462,50 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         const away = new Set<string>();
         (data?.people || []).forEach((p) => {
             if (isAway(p.status)) away.add(String(p.id));
-            else if (!dutyTeamById.has(String(p.id))) add(p.team);
+            else if (!dutyTeamById.has(String(p.id))) add(unitKey(p.team, p.locationId));
         });
         (data?.duties || []).forEach((d) => {
-            if (!away.has(String(d.employeeId))) add(d.team);
+            if (!away.has(String(d.employeeId))) add(unitKey(d.team, d.locationId));
         });
         return m;
     }, [data, dutyTeamById]);
 
+    // Need = extra people a team wants beyond its own; Spare = own people it can lend
+    const spareByTeam = useMemo(
+        () => new Map((data?.spares || []).map((r) => [r.team.toLowerCase(), r.count])),
+        [data]
+    );
+    const { borrowedByTeam, lentByTeam, ownByTeam } = useMemo(() => {
+        const borrowed = new Map<string, number>();
+        const lent = new Map<string, number>();
+        const own = new Map<string, number>(); // own people present today
+        const add = (m: Map<string, number>, key: string) => {
+            const k = key.toLowerCase();
+            m.set(k, (m.get(k) || 0) + 1);
+        };
+        const away = new Set<string>();
+        (data?.people || []).forEach((p) => {
+            const k = unitKey(p.team, p.locationId);
+            if (isAway(p.status)) return void away.add(String(p.id));
+            add(own, k);
+            if (dutyTeamById.has(String(p.id))) add(lent, k);
+        });
+        (data?.duties || []).forEach((d) => {
+            if (!away.has(String(d.employeeId))) add(borrowed, unitKey(d.team, d.locationId));
+        });
+        return { borrowedByTeam: borrowed, lentByTeam: lent, ownByTeam: own };
+    }, [data, dutyTeamById]);
+    const spareLeft = (key: string) => {
+        const k = key.toLowerCase();
+        return Math.max(0, (spareByTeam.get(k) || 0) - (lentByTeam.get(k) || 0));
+    };
+    const stillNeeded = (key: string, need: number) =>
+        Math.max(0, need - (borrowedByTeam.get(key.toLowerCase()) || 0));
+
     const allTeams = useMemo(() => {
         const set = new Set<string>();
         (data?.people || []).forEach((p) => p.team !== "Unassigned" && set.add(p.team));
-        (data?.requirements || []).forEach((r) => set.add(r.team));
+        (data?.requirements || []).forEach((r) => set.add(unitName(r.team)));
         set.add(data?.standbyTeam || "Standby");
         return [...set].sort((a, b) => a.localeCompare(b));
     }, [data]);
@@ -425,9 +513,14 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
     const totals = useMemo(() => {
         const all = data?.people || [];
         const shortTeams = (data?.requirements || []).filter(
-            (r) => r.required > 0 && (presentByTeam.get(r.team.toLowerCase()) || 0) < r.required
+            (r) =>
+                r.team.includes("@@") &&
+                r.required > 0 &&
+                (borrowedByTeam.get(r.team.toLowerCase()) || 0) < r.required
         ).length;
-        const hasTargets = (data?.requirements || []).some((r) => r.required > 0);
+        const hasTargets = (data?.requirements || []).some(
+            (r) => r.team.includes("@@") && r.required > 0
+        );
         return {
             total: all.length,
             present: all.filter((p) => !isAway(p.status)).length,
@@ -435,7 +528,10 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
             shortTeams,
             hasTargets,
         };
-    }, [data, presentByTeam]);
+    }, [data, borrowedByTeam]);
+
+    const totalNeed = [...required.values()].reduce((n, x) => n + x, 0);
+    const totalShort = [...required].reduce((n, [k, x]) => n + stillNeeded(k, x), 0);
 
     const clearFilters = () => {
         setLocFilter("");
@@ -447,17 +543,42 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
             const res = await authFetch(`${API_BASE}/api/blue/team-requirements`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ teamName: team, requiredCount: count, collar }),
+                body: JSON.stringify({ teamName: `${team}@@need:${date}`, requiredCount: count }),
             });
             const json = await res.json();
             if (!res.ok || json.success === false) throw new Error(json.message || "Failed");
-            flash(`Requirement for ${team} saved.`);
+            flash(`Requirement for ${unitName(team)} saved.`);
             load();
             // need poori nahi hai to turant banda chunne ka box
-            const have = presentByTeam.get(team.toLowerCase()) || 0;
+            const have = borrowedByTeam.get(team.toLowerCase()) || 0;
             if (canMark && count > have) setPickTeam(team);
         } catch (e: any) {
             setError(e?.message || "Could not save requirement.");
+        }
+    };
+
+    const saveSpare = async (team: string, count: number) => {
+        const own = ownByTeam.get(team.toLowerCase()) || 0;
+        if (count > own) {
+            setError(`${unitName(team)} has only ${own} present, so spare cannot be ${count}.`);
+            return;
+        }
+        try {
+            setError("");
+            const res = await authFetch(`${API_BASE}/api/blue/team-requirements`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    teamName: `${team}@@spare:${date}`,
+                    requiredCount: count,
+                }),
+            });
+            const json = await res.json();
+            if (!res.ok || json.success === false) throw new Error(json.message || "Failed");
+            flash(`Spare staff for ${unitName(team)} saved.`);
+            load();
+        } catch (e: any) {
+            setError(e?.message || "Could not save spare staff.");
         }
     };
 
@@ -661,7 +782,9 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
     ) => {
         const need = isStandby ? undefined : required.get(team.toLowerCase());
         const present = presentByTeam.get(team.toLowerCase()) || 0;
-        const short = need !== undefined ? need - present : null;
+        const short = need !== undefined ? stillNeeded(team, need) : null;
+        const got = borrowedByTeam.get(team.toLowerCase()) || 0;
+        const spare = isStandby ? 0 : spareLeft(team);
         const awayHere = people.filter((x) => isAway(x.status)).length;
         const presentHere = people.filter(
             (x) => !isAway(x.status) && !dutyTeamById.has(String(x.id))
@@ -672,7 +795,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         const isFirstCard = isStandby || groupKey === `${sameTeamCards[0]?.[0]}::${team}`;
         const hasNeed = need !== undefined && need > 0;
         const pct = hasNeed
-            ? Math.min(100, Math.round((present / need!) * 100))
+            ? Math.min(100, Math.round((got / need!) * 100))
             : people.length
               ? Math.round((presentHere / people.length) * 100)
               : 0;
@@ -718,14 +841,23 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                 <span style={accentBar(state.bar)} />
 
                 {/* title row: name + people count, requirement on the right */}
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div
+                    style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        minHeight: 64,
+                        paddingBottom: 12,
+                        borderBottom: `1px solid ${LINE}`,
+                    }}
+                >
                     <div
                         aria-hidden="true"
                         style={{
-                            flex: "0 0 36px",
-                            width: 36,
-                            height: 36,
-                            borderRadius: radius.sm,
+                            flex: "0 0 48px",
+                            width: 48,
+                            height: 48,
+                            borderRadius: radius.md,
                             background: isStandby
                                 ? "linear-gradient(135deg,#F59E0B,#FBBF24)"
                                 : "linear-gradient(135deg,#3B82F6,#6366F1)",
@@ -733,13 +865,13 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            fontSize: 18,
+                            fontSize: 22,
                             boxShadow: "0 3px 8px rgba(99,102,241,0.3)",
                         }}
                     >
                         <i className={isStandby ? "ti ti-armchair" : "ti ti-users-group"} />
                     </div>
-                    <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                    <div style={{ flex: 1, minWidth: 0, textAlign: "left", lineHeight: 1.35 }}>
                         <div
                             style={{
                                 fontWeight: fontWeight.bold,
@@ -749,64 +881,136 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                 textOverflow: "ellipsis",
                                 whiteSpace: "nowrap",
                             }}
-                            title={team}
+                            title={unitName(team)}
                         >
-                            {team}
+                            {unitName(team)}
+                            {unitPlace(team) && ` · ${people[0]?.locationName || ""}`}
                         </div>
-                        <div style={{ fontSize: fontSize.xs, color: MUTED }}>
+                        <div
+                            style={{
+                                fontSize: fontSize.xs,
+                                color: MUTED,
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                            }}
+                            title={managerName ? `Manager: ${managerName}` : undefined}
+                        >
                             {people.length} {people.length === 1 ? "person" : "people"}
                             {managerName && ` · Manager: ${managerName}`}
                         </div>
                     </div>
-                    {!isStandby &&
-                        (canManage ? (
-                            <label
-                                style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: 6,
-                                    fontSize: fontSize.sm,
-                                    color: MUTED,
-                                    flex: "0 0 auto",
-                                }}
-                            >
-                                Need
-                                <input
-                                    className="tv-need"
-                                    type="number"
-                                    inputMode="numeric"
-                                    min={0}
-                                    defaultValue={need ?? ""}
-                                    key={`${team}-${need ?? "x"}`}
-                                    placeholder="–"
-                                    aria-label={`People needed in ${team}`}
+                </div>
+
+                {!isStandby && (
+                    <div
+                        style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            justifyContent: "space-between",
+                            gap: 8,
+                            marginTop: 12,
+                        }}
+                    >
+                        {canManage ? (
+                            <>
+                                <label
                                     style={{
-                                        ...bareField,
-                                        width: 52,
-                                        padding: "6px 8px",
-                                        borderRadius: radius.sm,
-                                        background: "#EEF4FF",
-                                        textAlign: "center",
-                                        fontWeight: fontWeight.semibold,
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 6,
+                                        fontSize: fontSize.sm,
                                         color: NAVY,
                                     }}
-                                    onBlur={(e) => {
-                                        const v = e.target.value;
-                                        if (v === "" || Number(v) === need) return;
-                                        saveRequirement(team, Number(v));
+                                >
+                                    {date === todayYmd() ? "Need today" : "Need"}
+                                    <input
+                                        className="tv-need"
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        defaultValue={need ?? ""}
+                                        key={`${team}-${need ?? "x"}`}
+                                        placeholder="–"
+                                        aria-label={`People needed in ${unitName(team)}`}
+                                        style={{
+                                            ...bareField,
+                                            width: 64,
+                                            height: 32,
+                                            padding: "6px 8px",
+                                            borderRadius: radius.sm,
+                                            background: "#EEF4FF",
+                                            textAlign: "center",
+                                            fontWeight: fontWeight.semibold,
+                                            color: NAVY,
+                                        }}
+                                        onBlur={(e) => {
+                                            const v = e.target.value;
+                                            if (v === "" || Number(v) === need) return;
+                                            saveRequirement(team, Number(v));
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Enter")
+                                                (e.target as HTMLInputElement).blur();
+                                        }}
+                                    />
+                                </label>
+                                <label
+                                    style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 6,
+                                        fontSize: fontSize.sm,
+                                        color: NAVY,
                                     }}
-                                    onKeyDown={(e) => {
-                                        if (e.key === "Enter")
-                                            (e.target as HTMLInputElement).blur();
-                                    }}
-                                />
-                            </label>
+                                >
+                                    Spare (extra)
+                                    <input
+                                        className="tv-need"
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        defaultValue={spareByTeam.get(team.toLowerCase()) ?? ""}
+                                        key={`spare-${team}-${spareByTeam.get(team.toLowerCase()) ?? "x"}`}
+                                        placeholder="–"
+                                        aria-label={`Spare people in ${unitName(team)}`}
+                                        style={{
+                                            ...bareField,
+                                            width: 64,
+                                            height: 32,
+                                            padding: "6px 8px",
+                                            borderRadius: radius.sm,
+                                            background: "#EEF4FF",
+                                            textAlign: "center",
+                                            fontWeight: fontWeight.semibold,
+                                            color: NAVY,
+                                        }}
+                                        onBlur={(e) => {
+                                            const v = e.target.value;
+                                            if (
+                                                v === "" ||
+                                                Number(v) === spareByTeam.get(team.toLowerCase())
+                                            )
+                                                return;
+                                            saveSpare(team, Number(v));
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Enter")
+                                                (e.target as HTMLInputElement).blur();
+                                        }}
+                                    />
+                                </label>
+                            </>
                         ) : (
-                            need !== undefined && (
-                                <span style={chip("#F3F4F6", "#374151")}>Need {need}</span>
-                            )
-                        ))}
-                </div>
+                            <>
+                                <span style={chip("#F3F4F6", "#374151")}>Need {need ?? 0}</span>
+                                <span style={chip("#F3F4F6", "#374151")}>
+                                    Spare {spareByTeam.get(team.toLowerCase()) ?? 0}
+                                </span>
+                            </>
+                        )}
+                    </div>
+                )}
 
                 {/* staffing progress */}
                 <div style={{ marginTop: 14 }}>
@@ -822,14 +1026,14 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         <span
                             style={{
                                 fontSize: fontSize.sm,
-                                color: "#374151",
-                                fontWeight: fontWeight.medium,
+                                color: NAVY,
+                                fontWeight: fontWeight.bold,
                             }}
                         >
-                            {hasNeed
-                                ? `${present} of ${need} needed`
-                                : `${presentHere} of ${people.length} present`}
-                            {hasNeed && sameTeamCards.length > 1 && " (all managers)"}
+                            Working: {isStandby ? presentHere : present}
+                            {hasNeed && ` · Extra received: ${got} of ${need}`}
+                            {spare > 0 && ` · Spare: ${spare}`}
+                            {!isStandby && sameTeamCards.length > 1 && " (all managers)"}
                             {awayHere > 0 && (
                                 <span style={{ color: "#B91C1C", marginLeft: 8 }}>
                                     {awayHere} absent
@@ -837,11 +1041,11 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                             )}
                         </span>
                         {hasNeed && short! > 0 ? (
-                            <span style={chip("#FEE2E2", "#991B1B")}>Short by {short}</span>
+                            <span style={chip("#FEE2E2", "#991B1B")}>{short} more needed</span>
                         ) : hasNeed ? (
                             <span style={chip("#DCFCE7", "#166534")}>
                                 <i className="ti ti-check" aria-hidden="true" />
-                                Fully staffed
+                                Need filled
                             </span>
                         ) : (
                             <span
@@ -851,7 +1055,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                     fontWeight: fontWeight.medium,
                                 }}
                             >
-                                {pct}%
+                                No extra need
                             </span>
                         )}
                     </div>
@@ -906,11 +1110,13 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         );
                     })}
                     {(data?.duties || [])
-                        .filter((d) => isFirstCard && d.team === team)
+                        .filter(
+                            (d) =>
+                                !isStandby && isFirstCard && unitKey(d.team, d.locationId) === team
+                        )
                         .map((d) => (
                             <span key={d.employeeId} style={chip("#FEF3C7", "#92400E")}>
-                                + {d.name} (emergency duty
-                                {d.locationName ? `, ${d.locationName}` : ""})
+                                + {d.name} (emergency duty)
                             </span>
                         ))}
                     {canMark && !isStandby && date >= todayYmd() && (
@@ -957,7 +1163,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     >
                         {isOpen ? "Hide people" : `View all (${people.length})`}
                         <i
-                            className={`ti ti-chevron-${isOpen ? "up" : "down"}`}
+                            className={`ti ti-${isOpen ? "chevron-up" : "arrow-right"}`}
                             aria-hidden="true"
                         />
                     </button>
@@ -1163,6 +1369,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
             >
                 <StatTile
                     icon="ti-users"
+                    onClick={() => setTile("people")}
                     label="People"
                     value={totals.total}
                     bg="#DBEAFE"
@@ -1170,28 +1377,145 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                 />
                 <StatTile
                     icon="ti-circle-check-filled"
+                    onClick={() => setTile("present")}
                     label="Present"
                     value={totals.present}
                     bg="#D1FAE5"
                     fg="#047857"
                 />
                 <StatTile
+                    icon="ti-target"
+                    label={date === todayYmd() ? "Need today" : "Need"}
+                    value={totalNeed}
+                    bg="#EDE9FE"
+                    fg="#6D28D9"
+                    onClick={() => setTile("need")}
+                    note={totalShort ? `Short by ${totalShort}` : undefined}
+                    onNote={() => setTile("short")}
+                />
+                <StatTile
                     icon="ti-user-x"
+                    onClick={() => setTile("away")}
                     label="On leave / absent"
                     value={totals.away}
                     bg="#FEE2E2"
                     fg="#DC2626"
                 />
-                {totals.hasTargets && (
-                    <StatTile
-                        icon="ti-alert-triangle"
-                        label="Teams short"
-                        value={totals.shortTeams}
-                        bg="#FEF3C7"
-                        fg="#B45309"
-                    />
-                )}
             </div>
+
+            {tile &&
+                data &&
+                (() => {
+                    const title = {
+                        people: "People",
+                        present: "Present",
+                        away: "On leave / absent",
+                        need: "Need by team",
+                        short: "Teams short",
+                    }[tile];
+                    const people = data.people.filter(
+                        (p) => tile === "people" || isAway(p.status) === (tile === "away")
+                    );
+                    const rows =
+                        tile === "short" || tile === "need"
+                            ? [...required]
+                                  .map(([key, need]) => {
+                                      const [team, locId] = (
+                                          data.requirements.find(
+                                              (r) => r.team.toLowerCase() === key
+                                          )?.team || key
+                                      ).split("@@");
+                                      const have = borrowedByTeam.get(key) || 0;
+                                      const place = data.locations.find(
+                                          (l) => String(l.id) === locId
+                                      )?.name;
+                                      return {
+                                          key,
+                                          name: `${team} · ${place || NO_LOCATION}`,
+                                          info: `Extra needed: ${need} · Received: ${have}${
+                                              need > have ? ` · ${need - have} more needed` : ""
+                                          }`,
+                                          need,
+                                          short: need - have,
+                                      };
+                                  })
+                                  .filter((r) => (tile === "need" ? r.need > 0 : r.short > 0))
+                            : people.map((p) => ({
+                                  key: p.id,
+                                  name: p.name,
+                                  info: [
+                                      p.designation || "No role",
+                                      `Team: ${p.team}`,
+                                      p.locationName || NO_LOCATION,
+                                      STATUS_META[p.status]?.label || p.status,
+                                      dutyTeamById.has(String(p.id))
+                                          ? `On duty in ${dutyTeamById.get(String(p.id))}`
+                                          : "",
+                                  ]
+                                      .filter(Boolean)
+                                      .join(" · "),
+                              }));
+                    return (
+                        <div
+                            onClick={() => setTile("")}
+                            onKeyDown={(e) => e.key === "Escape" && setTile("")}
+                            style={{
+                                position: "fixed",
+                                inset: 0,
+                                zIndex: 1500,
+                                background: "rgba(0,0,0,.45)",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                padding: 16,
+                            }}
+                        >
+                            <div
+                                role="dialog"
+                                aria-modal="true"
+                                aria-label={title}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                    width: "100%",
+                                    maxWidth: 520,
+                                    maxHeight: "80vh",
+                                    overflowY: "auto",
+                                    background: "#fff",
+                                    borderRadius: 14,
+                                    padding: 18,
+                                    textAlign: "left",
+                                }}
+                            >
+                                <div
+                                    style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        alignItems: "center",
+                                    }}
+                                >
+                                    <h3 style={{ margin: 0, color: NAVY }}>
+                                        {title} ({rows.length})
+                                    </h3>
+                                    <button type="button" autoFocus onClick={() => setTile("")}>
+                                        Close
+                                    </button>
+                                </div>
+                                {!rows.length && <p>Nothing to show.</p>}
+                                {rows.map((r) => (
+                                    <div
+                                        key={r.key}
+                                        style={{ padding: "9px 0", borderTop: `1px solid ${LINE}` }}
+                                    >
+                                        <b style={{ color: NAVY }}>{r.name}</b>
+                                        <div style={{ fontSize: fontSize.sm, color: MUTED }}>
+                                            {r.info}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    );
+                })()}
 
             <div aria-live="polite">
                 {error && <div style={ui.error}>{error}</div>}
@@ -1200,18 +1524,20 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     (() => {
                         // ek nazar mein: kis team mein kaun leave par, kitne log chahiye
                         const teams = new Map<string, Person[]>();
-                        data.people.forEach((p) =>
-                            teams.set(p.team, [...(teams.get(p.team) || []), p])
-                        );
+                        data.people.forEach((p) => {
+                            const k = unitKey(p.team, p.locationId);
+                            teams.set(k, [...(teams.get(k) || []), p]);
+                        });
                         data.requirements.forEach((r) => {
-                            if (r.required > 0 && !teams.has(r.team)) teams.set(r.team, []);
+                            if (r.team.includes("@@") && r.required > 0 && !teams.has(r.team))
+                                teams.set(r.team, []);
                         });
                         const rows = [...teams]
                             .map(([team, members]) => {
                                 const away = members.filter((p) => isAway(p.status));
                                 const need =
                                     data.requirements.find((r) => r.team === team)?.required || 0;
-                                const have = presentByTeam.get(team.toLowerCase()) || 0;
+                                const have = borrowedByTeam.get(team.toLowerCase()) || 0;
                                 return {
                                     team,
                                     managers: [
@@ -1333,7 +1659,9 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                                                 color: "#1F1F5C",
                                                             }}
                                                         >
-                                                            {r.team}
+                                                            {unitName(r.team)}
+                                                            {unitPlace(r.team) &&
+                                                                ` · ${data.locations.find((l) => String(l.id) === unitPlace(r.team))?.name || ""}`}
                                                         </td>
                                                         <td style={{ ...cell, color: "#374151" }}>
                                                             {r.managers || "-"}
@@ -1403,17 +1731,77 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                             </details>
                         );
                     })()}
+                {data &&
+                    (() => {
+                        // available = present, not on duty, and own team does not need them
+                        const free = data.people.filter((p) => {
+                            if (isAway(p.status) || dutyTeamById.has(String(p.id))) return false;
+                            return (
+                                p.team.toLowerCase() === standbyKey ||
+                                spareLeft(unitKey(p.team, p.locationId)) > 0
+                            );
+                        });
+                        const byPlace = new Map<string, Person[]>();
+                        free.forEach((p) => {
+                            const k = p.locationName || NO_LOCATION;
+                            byPlace.set(k, [...(byPlace.get(k) || []), p]);
+                        });
+                        return (
+                            <details style={{ marginBottom: 14, textAlign: "left" }}>
+                                <summary
+                                    style={{
+                                        ...chip("#DCFCE7", "#166534"),
+                                        fontSize: fontSize.base,
+                                        padding: "8px 16px",
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    Available staff: {free.length}
+                                    <i className="ti ti-chevron-down" aria-hidden="true" />
+                                </summary>
+                                <div style={{ ...teamCard, marginTop: 10, gap: 12 }}>
+                                    {!free.length && <span>No one is available.</span>}
+                                    {[...byPlace]
+                                        .sort((a, b) => a[0].localeCompare(b[0]))
+                                        .map(([place, list]) => (
+                                            <div key={place}>
+                                                <b style={{ color: NAVY }}>
+                                                    {place} ({list.length})
+                                                </b>
+                                                {list.map((p) => (
+                                                    <div
+                                                        key={p.id}
+                                                        style={{
+                                                            fontSize: fontSize.sm,
+                                                            marginTop: 4,
+                                                        }}
+                                                    >
+                                                        {p.name}
+                                                        <span style={{ color: MUTED }}>
+                                                            {" "}
+                                                            · {p.designation || "No role"} · Team:{" "}
+                                                            {p.team}
+                                                            {spareLeft(
+                                                                unitKey(p.team, p.locationId)
+                                                            ) > 0 &&
+                                                                ` (${spareLeft(unitKey(p.team, p.locationId))} spare)`}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ))}
+                                </div>
+                            </details>
+                        );
+                    })()}
                 <DutyHistory />
                 <DutyRequests refresh={data} onDecided={load} />
                 {pickTeam && data && (
                     <DutyPicker
-                        team={pickTeam}
+                        team={unitName(pickTeam)}
+                        defaultLocationId={unitPlace(pickTeam)}
                         collar={collar}
-                        needed={Math.max(
-                            0,
-                            (required.get(pickTeam.toLowerCase()) || 0) -
-                                (presentByTeam.get(pickTeam.toLowerCase()) || 0)
-                        )}
+                        needed={stillNeeded(pickTeam, required.get(pickTeam.toLowerCase()) || 0)}
                         date={date}
                         onClose={() => setPickTeam("")}
                         onDone={(message) => {

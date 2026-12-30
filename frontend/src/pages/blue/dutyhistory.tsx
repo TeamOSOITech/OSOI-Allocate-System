@@ -7,7 +7,7 @@ type Row = {
     date: string;
     team: string;
     place: string;
-    members: string[];
+    members: { name: string; team: string; place: string }[];
     from: string;
     status: "PENDING" | "APPROVED" | "REJECTED" | "DIRECT";
     by: string;
@@ -118,7 +118,7 @@ export default function DutyHistory() {
                                             gap: 8,
                                         }}
                                     >
-                                        <b>{r.members.join(", ")}</b>
+                                        <b>{r.members.map((m) => m.name).join(", ")}</b>
                                         <span
                                             style={{
                                                 background: s.bg,
@@ -134,9 +134,18 @@ export default function DutyHistory() {
                                         </span>
                                     </div>
                                     <div style={{ fontSize: 13, color: "#4B5563", marginTop: 6 }}>
-                                        Team: {r.team} · {r.place || "No location"} · Duty date:{" "}
-                                        {r.date}
+                                        Duty date: {r.date}
                                     </div>
+                                    {r.members.map((m, i) => (
+                                        <div
+                                            key={i}
+                                            style={{ fontSize: 13, color: "#374151", marginTop: 4 }}
+                                        >
+                                            {r.members.length > 1 && <b>{m.name}: </b>}
+                                            From <b>{m.team}</b> ({m.place || "No location"}) → To{" "}
+                                            <b>{r.team}</b> ({r.place || "No location"})
+                                        </div>
+                                    ))}
                                     <div style={{ fontSize: 13, color: "#4B5563", marginTop: 2 }}>
                                         {r.status !== "DIRECT" && <>Requested by {r.from} · </>}
                                         {s.by} <b>{r.by}</b>

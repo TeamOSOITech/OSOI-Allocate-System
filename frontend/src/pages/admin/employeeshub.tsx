@@ -2,7 +2,6 @@
 import { lazy, Suspense } from "react";
 import type { CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useCollarMode } from "../../context/collarmode";
 import { getCurrentUser } from "../../utils/auth";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 import Employees from "./employees";
@@ -20,12 +19,11 @@ const TEAM_VIEW_ROLES = [
 
 const TABS = [
     { view: "list", label: "Employees", icon: "ti-users" },
-    { view: "teams", label: "", icon: "ti-users-group" }, // label follows work mode
+    { view: "teams", label: "Agent teams", icon: "ti-users-group" },
 ];
 
 export default function EmployeesHub() {
     const [params, setParams] = useSearchParams();
-    const { mode } = useCollarMode();
     const canSeeTeams = TEAM_VIEW_ROLES.includes(getCurrentUser()?.role || "");
 
     // everyone else keeps the plain Employees page
@@ -49,7 +47,7 @@ export default function EmployeesHub() {
                         }
                     >
                         <i className={`ti ${t.icon}`} aria-hidden="true" />
-                        {t.label || (mode === "BLUE" ? "Agent teams" : "Service teams")}
+                        {t.label}
                     </button>
                 ))}
             </nav>
@@ -64,7 +62,7 @@ export default function EmployeesHub() {
             >
                 {active === "teams" ? (
                     <Suspense fallback={<p style={s.loading}>Loading teams…</p>}>
-                        <BlueTeamView key={mode} collar={mode} />
+                        <BlueTeamView />
                     </Suspense>
                 ) : (
                     <Employees />
