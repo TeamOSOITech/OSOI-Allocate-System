@@ -67,29 +67,34 @@ const unitPlace = (key: string) => key.split("@@")[1] || "";
 const NAVY = "#1B2559";
 const MUTED = "#6B7280";
 const LINE = "#EEF1F8";
-const INDIGO = "#4F46E5";
+const INDIGO = "var(--brand-blue, #4F46E5)";
 
 // staffing state of a team -> colour of the card's left bar + progress bar.
 // The colour is information: red = short, green = fully staffed, indigo = no target set.
 const STATE = {
     short: {
         bar: "linear-gradient(180deg,#FB7185,#EF4444)",
+        tint: "linear-gradient(120deg,#FFF1F4,#F8EEFC)",
         fill: "linear-gradient(90deg,#FB7185,#EF4444)",
     },
     ok: {
         bar: "linear-gradient(180deg,#34D399,#10B981)",
+        tint: "linear-gradient(120deg,#ECFDF8,#EAF4FF)",
         fill: "linear-gradient(90deg,#34D399,#10B981)",
     },
     partial: {
         bar: "linear-gradient(180deg,#FBBF24,#F59E0B)",
+        tint: "linear-gradient(120deg,#FFF8E6,#F6EFFF)",
         fill: "linear-gradient(90deg,#FBBF24,#F59E0B)",
     },
     neutral: {
-        bar: "linear-gradient(180deg,#3B82F6,#6366F1)",
-        fill: "linear-gradient(90deg,#60A5FA,#6366F1)",
+        bar: "linear-gradient(180deg,rgba(var(--brand-blue-rgb, 79, 70, 229), 0.35),rgba(var(--brand-blue-rgb, 79, 70, 229), 0.35))",
+        tint: "linear-gradient(120deg,rgba(var(--brand-blue-rgb, 79, 70, 229), 0.09),rgba(var(--brand-blue-rgb, 79, 70, 229), 0.04))",
+        fill: "linear-gradient(90deg,var(--brand-light-blue, var(--brand-blue, #4F46E5)),var(--brand-blue, #4F46E5))",
     },
     standby: {
         bar: "linear-gradient(180deg,#F59E0B,#FCD34D)",
+        tint: "linear-gradient(120deg,#FFF7DB,#FFFBEB)",
         fill: "linear-gradient(90deg,#FBBF24,#F59E0B)",
     },
 };
@@ -139,6 +144,7 @@ const chip = (bg: string, fg: string): CSSProperties => ({
     fontWeight: fontWeight.semibold,
     whiteSpace: "nowrap",
 });
+const bigChip: CSSProperties = { padding: "7px 13px", fontSize: fontSize.sm };
 const teamCard: CSSProperties = {
     position: "relative",
     overflow: "hidden",
@@ -183,14 +189,15 @@ const STATUS_DOT: Record<string, string> = {
 const TV_CSS = `
 .tv-card:hover { box-shadow: 0 10px 26px rgba(30,64,175,.12) !important; }
 .tv-row { transition: background .15s ease; }
-.tv-row:hover { background: #F6F8FF; }
+.tv-row:hover { background: rgba(var(--brand-blue-rgb, 79, 70, 229), 0.04); }
 .tv-date::-webkit-calendar-picker-indicator { display: none; }
 .tv-date { cursor: pointer; }
-.tv-btn:hover { background: #EEF2FF !important; }
+.tv-btn:hover { background: rgba(var(--brand-blue-rgb, 79, 70, 229), 0.08) !important; }
 .tv-btn:focus-visible,
 .tv-field:focus-within { outline: 2px solid ${INDIGO}; outline-offset: 2px; }
 .tv-need:focus { outline: 2px solid ${INDIGO}; outline-offset: 1px; background: #fff !important; }
-.tv-need::-webkit-inner-spin-button { opacity: 1; }
+.tv-need::-webkit-inner-spin-button { opacity: 1; cursor: pointer; }
+.tv-need:not(:disabled):hover { background: #fff !important; }
 @media (prefers-reduced-motion: no-preference) {
   .tv-card { transition: box-shadow .18s ease; }
   .tv-skel { animation: tv-pulse 1.4s ease-in-out infinite; }
@@ -298,7 +305,7 @@ function Filter({ icon, children, grow }: { icon: string; children: ReactNode; g
             <i
                 className={`ti ${icon}`}
                 aria-hidden="true"
-                style={{ fontSize: 16, color: "#6366F1", flex: "0 0 auto" }}
+                style={{ fontSize: 16, color: "var(--brand-blue, #4F46E5)", flex: "0 0 auto" }}
             />
             {children}
         </label>
@@ -598,12 +605,18 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         }
     };
 
-    const locationChip = (name: string, suffix?: ReactNode) => {
+    const locationChip = (name: string, suffix?: ReactNode, extra?: CSSProperties) => {
         const missing = name === NO_LOCATION;
         return (
             <span
                 key={name}
-                style={chip(missing ? "#FEF3C7" : "#EDE9FE", missing ? "#92400E" : "#5B21B6")}
+                style={{
+                    ...chip(
+                        missing ? "#FEF3C7" : "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.1)",
+                        missing ? "#92400E" : "var(--brand-blue, #4F46E5)"
+                    ),
+                    ...extra,
+                }}
             >
                 <i
                     className={`ti ${missing ? "ti-map-pin-off" : "ti-map-pin"}`}
@@ -691,7 +704,12 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         <div style={{ fontSize: fontSize.xs, color: MUTED }}>
                             {p.designation || "No role set"}
                             {p.submittedCount > 0 && (
-                                <span style={{ color: "#6D28D9", fontWeight: fontWeight.medium }}>
+                                <span
+                                    style={{
+                                        color: "var(--brand-blue, #4F46E5)",
+                                        fontWeight: fontWeight.medium,
+                                    }}
+                                >
                                     {" "}
                                     · {p.submittedCount} tasks done
                                 </span>
@@ -757,7 +775,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                 borderRadius: radius.pill,
                                 border: "1px solid #DDE3F0",
                                 background: "#fff",
-                                color: "#3730A3",
+                                color: "var(--brand-blue, #4F46E5)",
                                 fontSize: fontSize.sm,
                                 fontWeight: fontWeight.medium,
                                 fontFamily: "inherit",
@@ -846,38 +864,62 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
             >
                 <span style={accentBar(state.bar)} />
 
-                {/* title row: name + people count, requirement on the right */}
+                {/* title row on a soft tint of the team's staffing colour */}
                 <div
                     style={{
+                        position: "relative",
+                        overflow: "hidden",
                         display: "flex",
                         alignItems: "center",
                         gap: 12,
-                        minHeight: 64,
-                        paddingBottom: 12,
+                        margin: "-16px -16px 0 -20px",
+                        padding: "10px 14px 10px 18px",
+                        background: state.tint,
                         borderBottom: `1px solid ${LINE}`,
                     }}
                 >
+                    <span
+                        aria-hidden="true"
+                        style={{
+                            position: "absolute",
+                            right: -40,
+                            top: -110,
+                            width: 220,
+                            height: 170,
+                            borderRadius: radius.circle,
+                            background: "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.07)",
+                        }}
+                    />
                     <div
                         aria-hidden="true"
                         style={{
-                            flex: "0 0 48px",
-                            width: 48,
-                            height: 48,
-                            borderRadius: radius.md,
+                            position: "relative",
+                            flex: "0 0 42px",
+                            width: 42,
+                            height: 42,
+                            borderRadius: 10,
                             background: isStandby
                                 ? "linear-gradient(135deg,#F59E0B,#FBBF24)"
-                                : "linear-gradient(135deg,#3B82F6,#6366F1)",
+                                : "linear-gradient(135deg,var(--brand-light-blue, var(--brand-blue, #4F46E5)),var(--brand-blue, #4F46E5))",
                             color: "#fff",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
-                            fontSize: 22,
-                            boxShadow: "0 3px 8px rgba(99,102,241,0.3)",
+                            fontSize: 21,
+                            boxShadow: "0 8px 16px rgba(var(--brand-blue-rgb, 79, 70, 229), 0.28)",
                         }}
                     >
                         <i className={isStandby ? "ti ti-armchair" : "ti ti-users-group"} />
                     </div>
-                    <div style={{ flex: 1, minWidth: 0, textAlign: "left", lineHeight: 1.35 }}>
+                    <div
+                        style={{
+                            position: "relative",
+                            flex: 1,
+                            minWidth: 0,
+                            textAlign: "left",
+                            lineHeight: 1.3,
+                        }}
+                    >
                         <div
                             style={{
                                 fontWeight: fontWeight.bold,
@@ -911,126 +953,123 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                 {!isStandby && (
                     <div
                         style={{
-                            display: "flex",
-                            flexWrap: "wrap",
-                            justifyContent: "space-between",
-                            gap: 8,
-                            marginTop: 12,
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr",
+                            gap: 12,
+                            margin: "10px 0",
+                            paddingBottom: 10,
+                            borderBottom: `1px solid ${LINE}`,
                         }}
                     >
-                        {canManage ? (
-                            <>
-                                <label
+                        {[
+                            {
+                                title: date === todayYmd() ? "Need today" : "Need",
+                                icon: "ti-calendar-event",
+                                value: need,
+                                locked: needLocked,
+                                lockedHint: "Set Spare to 0 to enter Need",
+                                aria: `People needed in ${unitName(team)}`,
+                                current: needValue,
+                                save: saveRequirement,
+                            },
+                            {
+                                title: "Spare (extra)",
+                                icon: "ti-users-group",
+                                value: spareByTeam.get(team.toLowerCase()),
+                                locked: spareLocked,
+                                lockedHint: "Set Need to 0 to enter Spare",
+                                aria: `Spare people in ${unitName(team)}`,
+                                current: spareValue,
+                                save: saveSpare,
+                            },
+                        ].map((box) => (
+                            <label
+                                key={box.title}
+                                title={canManage && box.locked ? box.lockedHint : undefined}
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    padding: "3px 8px",
+                                    lineHeight: 1.2,
+                                    border: `1px solid ${LINE}`,
+                                    borderRadius: radius.md,
+                                    background: "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.03)",
+                                    color: NAVY,
+                                    minWidth: 0,
+                                    ...(canManage && box.locked
+                                        ? { opacity: 0.45, cursor: "not-allowed" }
+                                        : {}),
+                                }}
+                            >
+                                <i
+                                    className={`ti ${box.icon}`}
+                                    aria-hidden="true"
+                                    style={{ fontSize: 16, color: "var(--brand-blue, #4F46E5)" }}
+                                />
+                                <span
                                     style={{
-                                        display: "inline-flex",
+                                        flex: 1,
+                                        minWidth: 0,
+                                        display: "flex",
+                                        flexWrap: "wrap",
                                         alignItems: "center",
-                                        gap: 6,
-                                        fontSize: fontSize.sm,
-                                        color: NAVY,
+                                        justifyContent: "space-between",
+                                        columnGap: 6,
                                     }}
                                 >
-                                    {date === todayYmd() ? "Need today" : "Need"}
-                                    <input
-                                        className="tv-need"
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={0}
-                                        disabled={needLocked}
-                                        title={
-                                            needLocked ? "Set Spare to 0 to enter Need" : undefined
-                                        }
-                                        defaultValue={need ?? ""}
-                                        key={`${team}-${need ?? "x"}`}
-                                        placeholder="–"
-                                        aria-label={`People needed in ${unitName(team)}`}
-                                        style={{
-                                            ...bareField,
-                                            width: 64,
-                                            height: 32,
-                                            padding: "6px 8px",
-                                            borderRadius: radius.sm,
-                                            background: "#EEF4FF",
-                                            textAlign: "center",
-                                            fontWeight: fontWeight.semibold,
-                                            color: NAVY,
-                                            ...(needLocked
-                                                ? { opacity: 0.45, cursor: "not-allowed" }
-                                                : {}),
-                                        }}
-                                        onBlur={(e) => {
-                                            const v = e.target.value;
-                                            // an emptied box means 0, so the other box unlocks
-                                            if (Number(v) === needValue) return;
-                                            saveRequirement(team, Number(v));
-                                        }}
-                                        onKeyDown={(e) => {
-                                            if (e.key === "Enter")
-                                                (e.target as HTMLInputElement).blur();
-                                        }}
-                                    />
-                                </label>
-                                <label
-                                    style={{
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        gap: 6,
-                                        fontSize: fontSize.sm,
-                                        color: NAVY,
-                                    }}
-                                >
-                                    Spare (extra)
-                                    <input
-                                        className="tv-need"
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={0}
-                                        disabled={spareLocked}
-                                        title={
-                                            spareLocked ? "Set Need to 0 to enter Spare" : undefined
-                                        }
-                                        defaultValue={spareByTeam.get(team.toLowerCase()) ?? ""}
-                                        key={`spare-${team}-${spareByTeam.get(team.toLowerCase()) ?? "x"}`}
-                                        placeholder="–"
-                                        aria-label={`Spare people in ${unitName(team)}`}
-                                        style={{
-                                            ...bareField,
-                                            width: 64,
-                                            height: 32,
-                                            padding: "6px 8px",
-                                            borderRadius: radius.sm,
-                                            background: "#EEF4FF",
-                                            textAlign: "center",
-                                            fontWeight: fontWeight.semibold,
-                                            color: NAVY,
-                                            ...(spareLocked
-                                                ? { opacity: 0.45, cursor: "not-allowed" }
-                                                : {}),
-                                        }}
-                                        onBlur={(e) => {
-                                            const v = e.target.value;
-                                            if (Number(v) === spareValue) return;
-                                            saveSpare(team, Number(v));
-                                        }}
-                                        onKeyDown={(e) => {
-                                            if (e.key === "Enter")
-                                                (e.target as HTMLInputElement).blur();
-                                        }}
-                                    />
-                                </label>
-                            </>
-                        ) : (
-                            <>
-                                <span style={chip("#F3F4F6", "#374151")}>Need {need ?? 0}</span>
-                                <span style={chip("#F3F4F6", "#374151")}>
-                                    Spare {spareByTeam.get(team.toLowerCase()) ?? 0}
+                                    <span style={{ fontSize: fontSize.xs }}>{box.title}</span>
+                                    {canManage ? (
+                                        <input
+                                            className="tv-need"
+                                            type="number"
+                                            inputMode="numeric"
+                                            min={0}
+                                            disabled={box.locked}
+                                            defaultValue={box.value ?? ""}
+                                            key={`${box.title}-${team}-${box.value ?? "x"}`}
+                                            placeholder="–"
+                                            aria-label={box.aria}
+                                            style={{
+                                                ...bareField,
+                                                width: 44,
+                                                padding: 0,
+                                                height: 22,
+                                                borderRadius: radius.sm,
+                                                textAlign: "center",
+                                                fontSize: fontSize.base,
+                                                fontWeight: fontWeight.bold,
+                                                color: NAVY,
+                                            }}
+                                            onBlur={(e) => {
+                                                const v = e.target.value;
+                                                // an emptied box means 0, so the other box unlocks
+                                                if (Number(v) === box.current) return;
+                                                box.save(team, Number(v));
+                                            }}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter")
+                                                    (e.target as HTMLInputElement).blur();
+                                            }}
+                                        />
+                                    ) : (
+                                        <span
+                                            style={{
+                                                fontSize: fontSize.base,
+                                                fontWeight: fontWeight.bold,
+                                            }}
+                                        >
+                                            {box.value ?? "–"}
+                                        </span>
+                                    )}
                                 </span>
-                            </>
-                        )}
+                            </label>
+                        ))}
                     </div>
                 )}
 
                 {/* staffing progress */}
-                <div style={{ marginTop: 14 }}>
+                <div style={{ marginTop: isStandby ? 14 : 0 }}>
                     <div
                         style={{
                             display: "flex",
@@ -1085,7 +1124,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         flexWrap: "nowrap",
                         gap: 6,
                         marginTop: 12,
-                        height: 26,
+                        height: 34,
                         overflow: "hidden",
                     }}
                 >
@@ -1094,11 +1133,14 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         .map(([name, count]) =>
                             locationChip(
                                 name,
-                                <b style={{ fontWeight: fontWeight.bold }}>{` ${count}`}</b>
+                                <b style={{ fontWeight: fontWeight.bold }}>{` ${count}`}</b>,
+                                bigChip
                             )
                         )}
                     {locList.length > 2 && (
-                        <span style={chip("#F3F4F6", "#4B5563")}>+{locList.length - 2} more</span>
+                        <span style={{ ...chip("#F3F4F6", "#4B5563"), ...bigChip }}>
+                            +{locList.length - 2} more
+                        </span>
                     )}
                 </div>
 
@@ -1109,14 +1151,19 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         return (
                             <span
                                 key={p.id}
-                                style={
-                                    isAway(p.status)
+                                style={{
+                                    ...(isAway(p.status)
                                         ? chip("#FEE2E2", "#B91C1C")
                                         : lentTo
                                           ? chip("#F3F4F6", "#4B5563")
-                                          : chip("#DCFCE7", "#166534")
-                                }
+                                          : chip("#DCFCE7", "#166534")),
+                                    ...bigChip,
+                                }}
                             >
+                                <i
+                                    className={`ti ${isAway(p.status) ? "ti-user-x" : lentTo ? "ti-briefcase" : "ti-users"}`}
+                                    aria-hidden="true"
+                                />
                                 {p.name} ·{" "}
                                 {isAway(p.status)
                                     ? "Absent"
@@ -1132,7 +1179,10 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                 !isStandby && isFirstCard && unitKey(d.team, d.locationId) === team
                         )
                         .map((d) => (
-                            <span key={d.employeeId} style={chip("#FEF3C7", "#92400E")}>
+                            <span
+                                key={d.employeeId}
+                                style={{ ...chip("#FEF3C7", "#92400E"), ...bigChip }}
+                            >
                                 + {d.name} (emergency duty)
                             </span>
                         ))}
@@ -1141,7 +1191,12 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                             type="button"
                             onClick={() => setPickTeam(team)}
                             style={{
-                                ...chip("#EEF2FF", "#3730A3"),
+                                ...chip(
+                                    "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.08)",
+                                    "var(--brand-blue, #4F46E5)"
+                                ),
+                                ...bigChip,
+                                fontFamily: "inherit",
                                 border: "none",
                                 cursor: "pointer",
                             }}
@@ -1167,11 +1222,13 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                             alignItems: "center",
                             justifyContent: "center",
                             gap: 6,
-                            padding: "8px 12px",
-                            borderRadius: radius.md,
-                            border: "1px solid #C7D2FE",
-                            background: isOpen ? "#E0E7FF" : "#fff",
-                            color: "#3730A3",
+                            padding: "11px 12px",
+                            borderRadius: radius.lg,
+                            border: "1px solid var(--brand-blue, #4F46E5)",
+                            background: isOpen
+                                ? "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.12)"
+                                : "#fff",
+                            color: "var(--brand-blue, #4F46E5)",
                             fontSize: fontSize.sm,
                             fontWeight: fontWeight.semibold,
                             fontFamily: "inherit",
@@ -1215,8 +1272,8 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     width: 28,
                     height: 28,
                     borderRadius: radius.sm,
-                    background: "#E0E7FF",
-                    color: "#4338CA",
+                    background: "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.12)",
+                    color: "var(--brand-blue, #4F46E5)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -1235,12 +1292,12 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
     // lost on a wide screen and a long list still wraps neatly
     const teamGrid: CSSProperties = {
         display: "grid",
-        gap: 14,
+        gap: 36,
         alignItems: "stretch", // ek row ke cards barabar height
         // ek row mein 4 cards; chhoti screen par apne aap kam
         gridTemplateColumns: isMobile
             ? "1fr"
-            : "repeat(auto-fill, minmax(max(250px, calc((100% - 42px) / 4)), 1fr))",
+            : "repeat(auto-fill, minmax(max(250px, calc((100% - 108px) / 4)), 1fr))",
     };
 
     const nothingMatches = !loading && !!data && data.people.length > 0 && visible.length === 0;
@@ -1249,7 +1306,8 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         <div
             style={{
                 ...(isMobile ? ui.pageMobile : ui.page),
-                background: "linear-gradient(180deg,#F1F6FF 0%,#FFFFFF 380px)",
+                background:
+                    "linear-gradient(180deg,rgba(var(--brand-blue-rgb, 79, 70, 229), 0.05) 0%,#FFFFFF 380px)",
                 // flex parent page ko dabaye nahi, warna neeche patti dikhti hai
                 flexShrink: 0,
             }}
@@ -1267,8 +1325,9 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     flexWrap: "wrap",
                     padding: isMobile ? "14px" : "16px 20px",
                     borderRadius: radius.lg,
-                    background: "linear-gradient(120deg,#E3EEFF 0%,#EAEDFF 50%,#F1E4FF 100%)",
-                    boxShadow: "0 4px 16px rgba(99,102,241,0.10)",
+                    background:
+                        "linear-gradient(120deg,rgba(var(--brand-blue-rgb, 79, 70, 229), 0.12) 0%,rgba(var(--brand-blue-rgb, 79, 70, 229), 0.07) 50%,rgba(var(--brand-blue-rgb, 79, 70, 229), 0.11) 100%)",
+                    boxShadow: "0 4px 16px rgba(var(--brand-blue-rgb, 79, 70, 229), 0.1)",
                 }}
             >
                 <span
@@ -1280,7 +1339,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         width: 190,
                         height: 190,
                         borderRadius: radius.circle,
-                        background: "rgba(167,139,250,0.22)",
+                        background: "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.16)",
                     }}
                 />
                 <div
@@ -1291,13 +1350,14 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                         width: 44,
                         height: 44,
                         borderRadius: radius.md,
-                        background: "linear-gradient(135deg,#3B82F6,#6366F1)",
+                        background:
+                            "linear-gradient(135deg,var(--brand-light-blue, var(--brand-blue, #4F46E5)),var(--brand-blue, #4F46E5))",
                         color: "#fff",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         fontSize: 22,
-                        boxShadow: "0 6px 14px rgba(99,102,241,0.35)",
+                        boxShadow: "0 6px 14px rgba(var(--brand-blue-rgb, 79, 70, 229), 0.35)",
                     }}
                 >
                     <i className="ti ti-users" />
@@ -1389,8 +1449,8 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     onClick={() => setTile("people")}
                     label="People"
                     value={totals.total}
-                    bg="#DBEAFE"
-                    fg="#1D4ED8"
+                    bg="rgba(var(--brand-blue-rgb, 79, 70, 229), 0.1)"
+                    fg="var(--brand-blue, #4F46E5)"
                 />
                 <StatTile
                     icon="ti-circle-check-filled"
@@ -1404,8 +1464,8 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                     icon="ti-target"
                     label={date === todayYmd() ? "Need today" : "Need"}
                     value={totalNeed}
-                    bg="#EDE9FE"
-                    fg="#6D28D9"
+                    bg="rgba(var(--brand-blue-rgb, 79, 70, 229), 0.1)"
+                    fg="var(--brand-blue, #4F46E5)"
                     onClick={() => setTile("need")}
                     note={totalShort ? `Short by ${totalShort}` : undefined}
                     onNote={() => setTile("short")}
@@ -1705,7 +1765,7 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                                                                     cursor: "pointer",
                                                                                     listStyle:
                                                                                         "none",
-                                                                                    color: "#3730A3",
+                                                                                    color: "var(--brand-blue, #4F46E5)",
                                                                                     fontWeight: 600,
                                                                                 }}
                                                                             >
