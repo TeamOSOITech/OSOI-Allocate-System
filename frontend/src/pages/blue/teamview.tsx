@@ -458,25 +458,6 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         [data]
     );
 
-    // who is really working in each team today, across ALL managers (not affected
-    // by filters): own present people, minus those lent out, plus those borrowed
-    const presentByTeam = useMemo(() => {
-        const m = new Map<string, number>();
-        const add = (team: string) => {
-            const k = team.toLowerCase();
-            m.set(k, (m.get(k) || 0) + 1);
-        };
-        const away = new Set<string>();
-        (data?.people || []).forEach((p) => {
-            if (isAway(p.status)) away.add(String(p.id));
-            else if (!dutyTeamById.has(String(p.id))) add(unitKey(p.team, p.locationId));
-        });
-        (data?.duties || []).forEach((d) => {
-            if (!away.has(String(d.employeeId))) add(unitKey(d.team, d.locationId));
-        });
-        return m;
-    }, [data, dutyTeamById]);
-
     // Need = extra people a team wants beyond its own; Spare = own people it can lend
     const spareByTeam = useMemo(
         () => new Map((data?.spares || []).map((r) => [r.team.toLowerCase(), r.count])),
@@ -799,7 +780,6 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         managerName = ""
     ) => {
         const need = isStandby ? undefined : required.get(team.toLowerCase());
-        const present = presentByTeam.get(team.toLowerCase()) || 0;
         const short = need !== undefined ? stillNeeded(team, need) : null;
         const got = borrowedByTeam.get(team.toLowerCase()) || 0;
         const spare = isStandby ? 0 : spareLeft(team);
@@ -1086,13 +1066,17 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                 fontWeight: fontWeight.bold,
                             }}
                         >
-                            Present: {isStandby ? presentHere : present}
+                            {presentHere} present
                             {hasNeed && ` · Extra received: ${got} of ${need}`}
                             {spare > 0 && ` · Spare: ${spare}`}
-                            {!isStandby && sameTeamCards.length > 1 && " (all managers)"}
                             {awayHere > 0 && (
                                 <span style={{ color: "#B91C1C", marginLeft: 8 }}>
                                     {awayHere} absent
+                                </span>
+                            )}
+                            {isFirstCard && got > 0 && (
+                                <span style={{ color: "#B45309", marginLeft: 8 }}>
+                                    {got} emergency duty
                                 </span>
                             )}
                         </span>
