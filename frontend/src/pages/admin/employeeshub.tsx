@@ -1,4 +1,4 @@
-// /employees: the employee list and the agent-based Team View on one page.
+// /employees: the employee list and the Team View on one page.
 import { lazy, Suspense } from "react";
 import type { CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";

@@ -214,6 +214,32 @@ async function workingDays(orgId, from, to) {
   return n;
 }
 
+// Maternity / Paternity: no monthly balance. The Super Admin only chooses
+// whether each one is offered and for how many days (calendar days).
+const PARENTAL = {
+  ML: { key: "maternity", name: "Maternity Leave" },
+  PT: { key: "paternity", name: "Paternity Leave" },
+};
+const calendarDays = (from, to) =>
+  Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+
+async function loadParental(orgId) {
+  const { data, error } = await supabase
+    .from("leave_parental_settings")
+    .select("*")
+    .eq("organization_id", orgId)
+    .limit(1);
+  // SQL not run yet -> both stay off
+  if (error && !["42P01", "PGRST205"].includes(error.code)) throw error;
+  const row = data?.[0] || {};
+  return Object.fromEntries(
+    Object.values(PARENTAL).map(({ key }) => [
+      key,
+      { enabled: !!row[`${key}_enabled`], days: row[`${key}_days`] || 0 },
+    ]),
+  );
+}
+
 // Puts an approved leave into employee_leaves, so Attendance, "Who is on
 // leave" and allocation pick it up. A half day stays a working day.
 async function applyApproval(orgId, row, approverId) {
@@ -288,6 +314,11 @@ router.get(
     const { from, to } = req.query;
     if (!isYmd(from) || !isYmd(to) || to < from)
       throw fail(400, "Valid From and To dates are required.");
+    if (PARENTAL[req.query.type])
+      return res.json({
+        success: true,
+        data: { days: calendarDays(from, to) },
+      });
     const yearStart = await loadYearStart(req.user.organizationId);
     if (leaveYear(from, yearStart) !== leaveYear(to, yearStart))
       throw fail(400, "Apply separately for each leave year.");
@@ -355,6 +386,40 @@ router.put(
       ),
     );
     res.json({ success: true, message: "Leave year saved." });
+  }),
+);
+
+// ---------------- Maternity / Paternity Leave
+router.get(
+  "/parental",
+  handle(async (req, res) => {
+    const data = await loadParental(req.user.organizationId);
+    res.json({ success: true, data });
+  }),
+);
+
+router.put(
+  "/parental",
+  authorize("SUPER_ADMIN"),
+  handle(async (req, res) => {
+    const row = {
+      organization_id: req.user.organizationId,
+      updated_at: new Date().toISOString(),
+    };
+    for (const { key, name } of Object.values(PARENTAL)) {
+      const enabled = req.body?.[key]?.enabled === true;
+      const days = Number(req.body?.[key]?.days || 0);
+      if (!Number.isInteger(days) || days < (enabled ? 1 : 0) || days > 365)
+        throw fail(400, `Enter ${name} days between 1 and 365.`);
+      row[`${key}_enabled`] = enabled;
+      row[`${key}_days`] = days;
+    }
+    must(
+      await supabase
+        .from("leave_parental_settings")
+        .upsert(row, { onConflict: "organization_id" }),
+    );
+    res.json({ success: true, message: "Parental leave saved." });
   }),
 );
 
@@ -525,7 +590,8 @@ router.post(
     const year = Number(today.slice(0, 4));
 
     const special = type === "SP";
-    if (!special && !CODES.includes(type))
+    const parental = PARENTAL[type];
+    if (!special && !parental && !CODES.includes(type))
       throw fail(400, "Choose a leave type.");
     if (special && (halfDay || from !== to))
       throw fail(400, "Special Leave is one full day.");
@@ -533,7 +599,8 @@ router.post(
       throw fail(400, "Valid From and To dates are required.");
     if (to < from) throw fail(400, "To date can't be before From date.");
     const yearStart = await loadYearStart(req.user.organizationId);
-    if (leaveYear(from, yearStart) !== leaveYear(to, yearStart))
+    // parental leave is one long stretch, so it may cross into the next year
+    if (!parental && leaveYear(from, yearStart) !== leaveYear(to, yearStart))
       throw fail(400, "Apply separately for each leave year.");
     if (Number(from.slice(0, 4)) > year + 1)
       throw fail(400, "That date is too far ahead.");
@@ -542,6 +609,8 @@ router.post(
         400,
         `Leave can be back-dated by ${BACKDATE_DAYS} days at most.`,
       );
+    if (parental && halfDay)
+      throw fail(400, `${parental.name} is taken in full days.`);
     if (halfDay && from !== to)
       throw fail(400, "A half day must be a single date.");
     if (halfDay && !["FIRST", "SECOND"].includes(halfSession))
@@ -554,7 +623,7 @@ router.post(
         loadVersions(orgId),
         loadLedger(orgId, userId),
       ]);
-      if (!special && !versions.length)
+      if (!special && !parental && !versions.length)
         throw fail(409, "The Super Admin has not set the leave policy yet.");
 
       const live = ledger.requests.filter((r) =>
@@ -563,7 +632,9 @@ router.post(
       if (live.some((r) => r.from <= to && from <= r.to))
         throw fail(409, "You already have a leave on these dates.");
 
-      let days = await workingDays(orgId, from, to);
+      let days = parental
+        ? calendarDays(from, to)
+        : await workingDays(orgId, from, to);
       if (!days)
         throw fail(400, "These dates are only weekly offs / holidays.");
       if (halfDay) days = 0.5;
@@ -585,6 +656,24 @@ router.post(
           throw fail(400, "Special Leave is not available on this date.");
       }
 
+      if (parental) {
+        const rule = (await loadParental(orgId))[parental.key];
+        if (!rule.enabled)
+          throw fail(400, `${parental.name} is not available.`);
+        // the limit covers all requests starting within a year of this one
+        const taken = live
+          .filter(
+            (r) =>
+              r.type === type && Math.abs(calendarDays(r.from, from) - 1) < 365,
+          )
+          .reduce((n, r) => n + r.days, 0);
+        if (taken + days > rule.days)
+          throw fail(
+            409,
+            `${parental.name} is ${rule.days} days. You can take ${Math.max(0, rule.days - taken)} more.`,
+          );
+      }
+
       // Check today's balance AND the balance of the year being applied for,
       // so this leave can't eat into one already booked for next year.
       const all = [...live, { type, from, days, status: "PENDING" }];
@@ -597,7 +686,7 @@ router.post(
         if (r.type === type && leaveYear(r.from, yearStart) > nowYear)
           points.push(r.from);
 
-      for (const asOf of special ? [] : points) {
+      for (const asOf of special || parental ? [] : points) {
         const bal = balancesFor(
           user,
           versions,

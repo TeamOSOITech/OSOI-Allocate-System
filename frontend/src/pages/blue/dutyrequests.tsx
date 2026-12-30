@@ -10,6 +10,7 @@ type R = {
     from: string;
     members: string[];
     status: string;
+    urgent?: boolean;
 };
 const API = `${import.meta.env.VITE_API_URL}/api/blue/duty-requests`;
 
@@ -58,7 +59,29 @@ export default function DutyRequests({
         <div style={{ marginBottom: 14 }}>
             {error && <p style={{ color: "#dc2626" }}>{error}</p>}
             {data.incoming.map((r) => (
-                <div key={r.id} style={{ ...card, borderColor: "#f59e0b" }}>
+                <div
+                    key={r.id}
+                    style={{
+                        ...card,
+                        borderColor: r.urgent ? "#DC2626" : "#f59e0b",
+                        background: r.urgent ? "#FEF2F2" : "#fff",
+                    }}
+                >
+                    {r.urgent && (
+                        <span
+                            style={{
+                                background: "#DC2626",
+                                color: "#fff",
+                                borderRadius: 999,
+                                padding: "2px 9px",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                marginRight: 6,
+                            }}
+                        >
+                            URGENT
+                        </span>
+                    )}
                     <b>{r.from}</b> needs {r.members.length} staff for <b>{r.team}</b> ({r.place})
                     on {r.date}: {r.members.join(", ")}
                     <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
@@ -93,6 +116,21 @@ export default function DutyRequests({
             ))}
             {data.sent.map((r) => (
                 <div key={`s${r.id}`} style={card}>
+                    {r.urgent && (
+                        <span
+                            style={{
+                                background: "#DC2626",
+                                color: "#fff",
+                                borderRadius: 999,
+                                padding: "2px 9px",
+                                fontSize: 11,
+                                fontWeight: 700,
+                                marginRight: 6,
+                            }}
+                        >
+                            URGENT
+                        </span>
+                    )}
                     Your request: {r.team}, {r.date}: {r.members.join(", ")} · <b>{r.status}</b>
                 </div>
             ))}

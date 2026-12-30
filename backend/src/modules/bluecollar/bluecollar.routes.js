@@ -58,6 +58,21 @@ const MANAGER_ROLES = [
 ];
 const STANDBY_TEAM = "Standby";
 
+// Team View shows service and agent based people together. Old service only
+// requirement rows ("WHITE::...") are ignored.
+// Entered day by day: team_name is saved as "Team@@locationId@@need:date"
+// (extra people required) or "...@@spare:date" (own people who can be lent)
+const requirementsFor = (rows, date) =>
+  (rows || [])
+    .filter(
+      (r) =>
+        !r.team_name.startsWith("WHITE::") && r.team_name.endsWith(`@@${date}`),
+    )
+    .map((r) => ({
+      ...r,
+      team_name: r.team_name.slice(0, -(date.length + 2)),
+    }));
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -649,13 +664,15 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
     }
 
     let requirements = [];
+    let spares = [];
     let submissions = [];
     try {
       const [reqRes, subRes] = await Promise.all([
         supabase
           .from("blue_team_requirements")
           .select("team_name, required_count")
-          .eq("organization_id", orgId),
+          .eq("organization_id", orgId)
+          .like("team_name", `%:${date}`),
         supabase
           .from("blue_submissions")
           .select("employee_id, services")
@@ -664,7 +681,8 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
       ]);
       if (reqRes.error) throw reqRes.error;
       if (subRes.error) throw subRes.error;
-      requirements = reqRes.data || [];
+      requirements = requirementsFor(reqRes.data, `need:${date}`);
+      spares = requirementsFor(reqRes.data, `spare:${date}`);
       submissions = subRes.data || [];
     } catch (e) {
       console.error("[bluecollar] team-view extras skipped:", e?.message || e);
@@ -681,9 +699,7 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
 
     // Archived people (Date of Exit before this date) are not listed for
     // attendance / leave marking. Earlier dates still show them.
-    let blue = everyone.filter(
-      (e) => e.collarType === "BLUE" && isActiveOn(e.exitDate, date),
-    );
+    let blue = everyone.filter((e) => isActiveOn(e.exitDate, date));
 
     // Vertical Head only sees their own team (same rule as /api/employees)
     if (req.user.role === "VERTICAL_HEAD") {
@@ -733,12 +749,17 @@ router.get("/team-view", authorize(...MANAGER_ROLES), async (req, res) => {
             everyone.find((e) => String(e.id) === String(d.employee_id))
               ?.name || "",
           team: d.team_name,
+          locationId: d.location_id,
           locationName: locName[d.location_id] || "",
         })),
         standbyTeam: STANDBY_TEAM,
         people,
         locations,
         roles: roleNames,
+        spares: spares.map((r) => ({
+          team: r.team_name,
+          count: r.required_count,
+        })),
         requirements: requirements.map((r) => ({
           team: r.team_name,
           required: r.required_count,
@@ -763,6 +784,36 @@ router.put(
           message: "teamName and a whole-number requiredCount are required.",
         });
       }
+      // a team has either a need or spare people for a day, never both
+      const kind = teamName.match(/@@(need|spare):(\d{4}-\d{2}-\d{2})$/);
+      if (kind && required > 0) {
+        const other = kind[1] === "need" ? "spare" : "need";
+        const otherName = `${teamName.slice(0, kind.index)}@@${other}:${kind[2]}`;
+        const { data, error: readError } = await supabase
+          .from("blue_team_requirements")
+          .select("team_name, required_count")
+          .eq("organization_id", req.user.organizationId)
+          .like("team_name", `%@@${other}:${kind[2]}`);
+        if (readError) throw readError;
+        const clash = (data || []).some(
+          (r) =>
+            r.team_name.toLowerCase() === otherName.toLowerCase() &&
+            r.required_count > 0,
+        );
+        // a row that already has a value may still be changed (old data)
+        const own = await supabase
+          .from("blue_team_requirements")
+          .select("required_count")
+          .eq("organization_id", req.user.organizationId)
+          .eq("team_name", teamName);
+        if (own.error) throw own.error;
+        if (clash && !(own.data?.[0]?.required_count > 0)) {
+          return res.status(400).json({
+            success: false,
+            message: `Set ${other === "need" ? "Need" : "Spare"} to 0 first.`,
+          });
+        }
+      }
       const { error } = await supabase.from("blue_team_requirements").upsert(
         {
           organization_id: req.user.organizationId,
@@ -782,7 +833,7 @@ router.put(
 
 const ADMIN_DUTY_ROLES = ["SUPER_ADMIN", "OPS_MANAGER"];
 
-// present BLUE staff of other teams, for the picker (any manager, org-wide)
+// present staff of other teams, for the picker (any manager, org-wide)
 router.get(
   "/duty-candidates",
   authorize(...MANAGER_ROLES),
@@ -800,10 +851,11 @@ router.get(
           supabase
             .from("blue_team_requirements")
             .select("team_name, required_count")
-            .eq("organization_id", orgId),
+            .eq("organization_id", orgId)
+            .like("team_name", `%@@spare:${date}`),
           supabase
             .from("blue_duty_assignments")
-            .select("employee_id")
+            .select("employee_id, team_name, location_id")
             .eq("organization_id", orgId)
             .eq("work_date", date),
         ],
@@ -818,18 +870,21 @@ router.get(
         (duties.data || []).map((d) => String(d.employee_id)),
       );
       const present = everyone.filter(
-        (e) =>
-          e.collarType === "BLUE" &&
-          isActiveOn(e.exitDate, date) &&
-          !away.has(e.id),
+        (e) => isActiveOn(e.exitDate, date) && !away.has(e.id),
       );
-      const need = new Map(
-        (reqs.data || []).map((r) => [norm(r.team_name), r.required_count]),
+      const unit = (t, loc) => norm(`${clean(t)}@@${loc || ""}`);
+      const spare = new Map(
+        requirementsFor(reqs.data, `spare:${date}`).map((r) => [
+          norm(r.team_name),
+          r.required_count,
+        ]),
       );
-      const count = new Map();
-      present.forEach((e) =>
-        count.set(norm(e.team), (count.get(norm(e.team)) || 0) + 1),
-      );
+      // how many of each team are already out on duty
+      const lent = new Map();
+      present.forEach((e) => {
+        const k = unit(e.team, e.locationId);
+        if (taken.has(String(e.id))) lent.set(k, (lent.get(k) || 0) + 1);
+      });
       const locName = Object.fromEntries(locations.map((l) => [l.id, l.name]));
       const nameByEmail = new Map(
         everyone.map((e) => [norm(e.email), e.name || e.email]),
@@ -840,14 +895,19 @@ router.get(
           locations: locations.map((l) => ({ id: l.id, name: l.name })),
           people: present
             .filter(
-              (e) => norm(e.team) !== norm(team) && !taken.has(String(e.id)),
+              // the team asking is this team name at the duty location
+              (e) =>
+                unit(e.team, e.locationId) !==
+                  unit(team, req.query.locationId) && !taken.has(String(e.id)),
             )
             .map((e) => {
               const t = norm(e.team);
+              const own = unit(e.team, e.locationId);
               return {
                 id: e.id,
                 name: e.name,
                 team: clean(e.team) || "Unassigned",
+                designation: clean(e.designation),
                 locationId: e.locationId,
                 locationName: locName[e.locationId] || "",
                 managerName:
@@ -855,7 +915,7 @@ router.get(
                 free:
                   !t ||
                   t === norm(STANDBY_TEAM) ||
-                  (need.get(t) > 0 && count.get(t) > need.get(t)),
+                  (spare.get(own) || 0) > (lent.get(own) || 0),
               };
             }),
         },
@@ -890,6 +950,7 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
   try {
     const orgId = req.user.organizationId;
     const { date, teamName, locationId, employeeIds } = req.body || {};
+    const urgent = req.body?.urgent === true;
     const team = clean(teamName);
     const ids = new Set(
       (Array.isArray(employeeIds) ? employeeIds : []).map(String),
@@ -901,7 +962,7 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
       });
     }
     const [people, locations] = await Promise.all([
-      employeesService.fetchAllEmployees(orgId, "BLUE"),
+      employeesService.fetchAllEmployees(orgId, "ALL"),
       fetchLocations(orgId),
     ]);
     const chosen = people.filter((p) => ids.has(String(p.id)));
@@ -926,7 +987,12 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
     chosen.forEach((p) => {
       const m = norm(p.reportingManager);
       if (!byManager.has(m)) byManager.set(m, []);
-      byManager.get(m).push({ id: String(p.id), name: p.name });
+      // "urgent" is kept on each member, so no database change is needed
+      byManager.get(m).push({
+        id: String(p.id),
+        name: p.name,
+        ...(urgent && { urgent: true }),
+      });
     });
     let sent = 0;
     for (const [manager, members] of byManager) {
@@ -940,6 +1006,17 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
           base,
           members.map((m) => m.id),
         );
+        // keep a record of an urgent direct assignment, so it shows in history
+        if (urgent) {
+          const { error } = await supabase.from("blue_duty_requests").insert({
+            ...base,
+            approver_email: manager,
+            members,
+            status: "APPROVED",
+            decided_by: String(req.user.userId),
+          });
+          if (error) throw error;
+        }
         continue;
       }
       const { error } = await supabase.from("blue_duty_requests").insert({
@@ -986,6 +1063,7 @@ router.get("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
       place: locName[r.location_id] || "",
       from: names.get(r.requested_by) || r.requested_by_email,
       members: (r.members || []).map((m) => m.name),
+      urgent: (r.members || []).some((m) => m.urgent),
       status: r.status,
     });
     const rows = list.data || [];
@@ -996,7 +1074,8 @@ router.get("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
           .filter(
             (r) => r.status === "PENDING" && (admin || r.approver_email === me),
           )
-          .map(shape),
+          .map(shape)
+          .sort((a, b) => b.urgent - a.urgent), // urgent ones on top
         sent: rows
           .filter((r) => r.requested_by === String(req.user.userId))
           .map(shape),
@@ -1004,6 +1083,89 @@ router.get("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
     });
   } catch (err) {
     fail(res, err, 500, "Failed to load requests.");
+  }
+});
+
+// every staff request and direct assignment, with who decided it
+router.get("/duty-history", authorize(...MANAGER_ROLES), async (req, res) => {
+  try {
+    const orgId = req.user.organizationId;
+    const [requests, duties, locations, everyone] = await Promise.all([
+      supabase
+        .from("blue_duty_requests")
+        .select("*")
+        .eq("organization_id", orgId)
+        .order("id", { ascending: false })
+        .limit(200),
+      supabase
+        .from("blue_duty_assignments")
+        .select("employee_id, team_name, location_id, work_date, assigned_by")
+        .eq("organization_id", orgId)
+        .order("work_date", { ascending: false })
+        .limit(200),
+      fetchLocations(orgId),
+      employeesService.fetchAllEmployees(orgId, "ALL"),
+    ]);
+    if (requests.error) throw requests.error;
+    if (duties.error) throw duties.error;
+
+    const locName = Object.fromEntries(
+      locations.map((l) => [String(l.id), l.name]),
+    );
+    const byId = new Map(everyone.map((e) => [String(e.id), e.name]));
+    const byEmail = new Map(everyone.map((e) => [norm(e.email), e.name]));
+
+    // where each person normally works (as their profile says today)
+    const homeById = new Map(everyone.map((e) => [String(e.id), e]));
+    const person = (id, name) => {
+      const e = homeById.get(String(id));
+      return {
+        name: e?.name || name || "Unknown",
+        team: clean(e?.team) || "Unassigned",
+        place: locName[e?.locationId] || "",
+      };
+    };
+
+    const rows = (requests.data || []).map((r) => ({
+      key: `r${r.id}`,
+      date: r.work_date,
+      team: r.team_name,
+      place: locName[r.location_id] || "",
+      members: (r.members || []).map((m) => person(m.id, m.name)),
+      urgent: (r.members || []).some((m) => m.urgent),
+      from: byId.get(String(r.requested_by)) || r.requested_by_email,
+      status: r.status,
+      by:
+        r.status === "PENDING"
+          ? byEmail.get(norm(r.approver_email)) || r.approver_email || "Admin"
+          : byId.get(String(r.decided_by)) || "Unknown",
+    }));
+
+    // duties that never needed approval (no approved request covers them)
+    const approved = new Set(
+      (requests.data || [])
+        .filter((r) => r.status === "APPROVED")
+        .flatMap((r) => (r.members || []).map((m) => `${m.id}|${r.work_date}`)),
+    );
+    (duties.data || [])
+      .filter((d) => !approved.has(`${d.employee_id}|${d.work_date}`))
+      .forEach((d) =>
+        rows.push({
+          key: `d${d.employee_id}|${d.work_date}`,
+          date: d.work_date,
+          team: d.team_name,
+          place: locName[d.location_id] || "",
+          members: [person(d.employee_id)],
+          from: "",
+          status: "DIRECT",
+          by: byId.get(String(d.assigned_by)) || "Unknown",
+        }),
+      );
+
+    rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    fail(res, err, 500, "Failed to load history.");
   }
 });
 
@@ -1110,10 +1272,10 @@ router.patch(
         .eq("organization_id", orgId)
         .limit(1);
       if (tErr) throw tErr;
-      if (!target?.length || target[0].collar_type !== "BLUE") {
+      if (!target?.length) {
         return res.status(404).json({
           success: false,
-          message: "Blue Collar employee not found.",
+          message: "Employee not found.",
         });
       }
 

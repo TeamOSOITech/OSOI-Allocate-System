@@ -430,6 +430,10 @@ const Products = () => {
     // teams yet, teamsList stays empty and the field shows "Not found."
     const [teamsList, setTeamsList] = useState<Team[]>([]);
     const [teamsLoading, setTeamsLoading] = useState(true);
+    // "Search or type a new team" box inside the Teams dropdown
+    const [teamQuery, setTeamQuery] = useState("");
+    const [teamSaving, setTeamSaving] = useState(false);
+    const [teamError, setTeamError] = useState("");
 
     // Collapsed-by-default "Select Team" dropdown state, shared by the Add
     // and Edit modals (they're never mounted at the same time).
@@ -1136,10 +1140,6 @@ const Products = () => {
                     <p style={{ fontSize: fontSize.sm, color: "#7c8aa3", margin: "4px 0 0" }}>
                         Loading teams…
                     </p>
-                ) : teamsList.length === 0 ? (
-                    <p style={{ fontSize: fontSize.sm, color: "#7c8aa3", margin: "4px 0 0" }}>
-                        Not found.
-                    </p>
                 ) : (
                     <>
                         {/* Collapsed control — click to open/close the panel */}
@@ -1226,59 +1226,162 @@ const Products = () => {
                                 {/* NEW: Select All / Deselect All toggle for this Teams
                                     picker — same idea as the Products picker's Select All
                                     on the Clients page. */}
-                                <label
-                                    style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: 8,
-                                        fontSize: fontSize.sm,
-                                        fontWeight: fontWeight.semibold,
-                                        color: "var(--brand-blue)",
-                                        cursor: "pointer",
-                                        paddingBottom: 6,
-                                        marginBottom: 4,
-                                        borderBottom: "1px solid #eef2f9",
-                                    }}
-                                >
-                                    <input
-                                        type="checkbox"
-                                        checked={teamsList.every((t) =>
-                                            formState.teams.includes(t.name)
-                                        )}
-                                        onChange={() =>
-                                            toggleAllTeams(
-                                                formState,
-                                                setFormState,
-                                                teamsList.map((t) => t.name)
-                                            )
+                                {(() => {
+                                    const text = teamQuery.trim().replace(/\s+/g, " ");
+                                    // saves to master data, same as "+" on Add User
+                                    const addTeam = async () => {
+                                        if (!text || teamSaving) return;
+                                        const old = teamsList.find(
+                                            (t) => t.name.toLowerCase() === text.toLowerCase()
+                                        );
+                                        const name = old?.name || text;
+                                        setTeamError("");
+                                        if (!old) {
+                                            setTeamSaving(true);
+                                            try {
+                                                const res = await authFetch(
+                                                    `${API_BASE}/api/options`,
+                                                    {
+                                                        method: "POST",
+                                                        headers: {
+                                                            "Content-Type": "application/json",
+                                                        },
+                                                        body: JSON.stringify({
+                                                            field: "teams",
+                                                            value: name,
+                                                            collarType: "WHITE",
+                                                        }),
+                                                    }
+                                                );
+                                                const json = await res.json().catch(() => ({}));
+                                                if (!res.ok)
+                                                    throw new Error(
+                                                        json.message || "Could not add the team."
+                                                    );
+                                                await fetchTeams();
+                                            } catch (err: any) {
+                                                setTeamError(err.message);
+                                                return;
+                                            } finally {
+                                                setTeamSaving(false);
+                                            }
                                         }
-                                    />
-                                    {teamsList.every((t) => formState.teams.includes(t.name))
-                                        ? "Deselect All"
-                                        : "Select All"}
-                                </label>
-                                {teamsList.map((t) => (
+                                        if (!formState.teams.includes(name))
+                                            toggleTeam(formState, setFormState, name);
+                                        setTeamQuery("");
+                                    };
+                                    return (
+                                        <div style={{ display: "flex", gap: 8 }}>
+                                            <input
+                                                style={{
+                                                    ...styles.formInput,
+                                                    flex: 1,
+                                                    minWidth: 0,
+                                                }}
+                                                value={teamQuery}
+                                                maxLength={100}
+                                                placeholder="Search or type a new team"
+                                                aria-label="Search or add a team"
+                                                onChange={(e) => setTeamQuery(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                        e.preventDefault();
+                                                        addTeam();
+                                                    }
+                                                }}
+                                            />
+                                            <button
+                                                type="button"
+                                                disabled={!text || teamSaving}
+                                                onClick={addTeam}
+                                                style={{
+                                                    border: "none",
+                                                    borderRadius: radius.sm,
+                                                    padding: "0 14px",
+                                                    background: "var(--brand-blue)",
+                                                    color: "#fff",
+                                                    fontWeight: fontWeight.semibold,
+                                                    cursor: "pointer",
+                                                    opacity: text && !teamSaving ? 1 : 0.5,
+                                                }}
+                                            >
+                                                {teamSaving ? "Adding…" : "Add"}
+                                            </button>
+                                        </div>
+                                    );
+                                })()}
+                                {teamError && (
+                                    <p
+                                        style={{
+                                            fontSize: fontSize.sm,
+                                            color: "#dc2626",
+                                            margin: 0,
+                                        }}
+                                    >
+                                        {teamError}
+                                    </p>
+                                )}
+                                {teamsList.length > 0 && (
                                     <label
-                                        key={t.id}
                                         style={{
                                             display: "flex",
                                             alignItems: "center",
                                             gap: 8,
                                             fontSize: fontSize.sm,
-                                            color: "#16233c",
+                                            fontWeight: fontWeight.semibold,
+                                            color: "var(--brand-blue)",
                                             cursor: "pointer",
+                                            paddingBottom: 6,
+                                            marginBottom: 4,
+                                            borderBottom: "1px solid #eef2f9",
                                         }}
                                     >
                                         <input
                                             type="checkbox"
-                                            checked={formState.teams.includes(t.name)}
+                                            checked={teamsList.every((t) =>
+                                                formState.teams.includes(t.name)
+                                            )}
                                             onChange={() =>
-                                                toggleTeam(formState, setFormState, t.name)
+                                                toggleAllTeams(
+                                                    formState,
+                                                    setFormState,
+                                                    teamsList.map((t) => t.name)
+                                                )
                                             }
                                         />
-                                        {t.name}
+                                        {teamsList.every((t) => formState.teams.includes(t.name))
+                                            ? "Deselect All"
+                                            : "Select All"}
                                     </label>
-                                ))}
+                                )}
+                                {teamsList
+                                    .filter((t) =>
+                                        t.name
+                                            .toLowerCase()
+                                            .includes(teamQuery.trim().toLowerCase())
+                                    )
+                                    .map((t) => (
+                                        <label
+                                            key={t.id}
+                                            style={{
+                                                display: "flex",
+                                                alignItems: "center",
+                                                gap: 8,
+                                                fontSize: fontSize.sm,
+                                                color: "#16233c",
+                                                cursor: "pointer",
+                                            }}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={formState.teams.includes(t.name)}
+                                                onChange={() =>
+                                                    toggleTeam(formState, setFormState, t.name)
+                                                }
+                                            />
+                                            {t.name}
+                                        </label>
+                                    ))}
                             </div>
                         )}
                     </>

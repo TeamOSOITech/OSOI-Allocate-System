@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import type { CSSProperties } from "react";
 import { authFetch } from "../../utils/authFetch";
+import DutyRequests from "../blue/dutyrequests";
 import { fontFamily, fontSize, fontWeight, radius } from "../../styles/theme";
 
 const MOBILE_BREAKPOINT = 768;
@@ -892,6 +893,8 @@ export default function Approvals() {
 
                     {tab === "pending" ? (
                         <div style={styles.scrollArea}>
+                            {/* staff requests made from Team View ("+ Request staff") */}
+                            <DutyRequests refresh={null} onDecided={() => {}} />
                             {loading ? (
                                 <div style={styles.emptyState}>
                                     <p style={styles.emptyText}>Loading…</p>
