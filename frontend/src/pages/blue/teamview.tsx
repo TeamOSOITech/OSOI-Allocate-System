@@ -785,6 +785,12 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
         const short = need !== undefined ? stillNeeded(team, need) : null;
         const got = borrowedByTeam.get(team.toLowerCase()) || 0;
         const spare = isStandby ? 0 : spareLeft(team);
+        // a team has either a need or spare people, never both. If old data has
+        // both, both stay editable so one of them can be set to 0.
+        const needValue = need ?? 0;
+        const spareValue = spareByTeam.get(team.toLowerCase()) ?? 0;
+        const needLocked = spareValue > 0 && needValue === 0;
+        const spareLocked = needValue > 0 && spareValue === 0;
         const awayHere = people.filter((x) => isAway(x.status)).length;
         const presentHere = people.filter(
             (x) => !isAway(x.status) && !dutyTeamById.has(String(x.id))
@@ -929,6 +935,10 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                         type="number"
                                         inputMode="numeric"
                                         min={0}
+                                        disabled={needLocked}
+                                        title={
+                                            needLocked ? "Set Spare to 0 to enter Need" : undefined
+                                        }
                                         defaultValue={need ?? ""}
                                         key={`${team}-${need ?? "x"}`}
                                         placeholder="–"
@@ -943,10 +953,14 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                             textAlign: "center",
                                             fontWeight: fontWeight.semibold,
                                             color: NAVY,
+                                            ...(needLocked
+                                                ? { opacity: 0.45, cursor: "not-allowed" }
+                                                : {}),
                                         }}
                                         onBlur={(e) => {
                                             const v = e.target.value;
-                                            if (v === "" || Number(v) === need) return;
+                                            // an emptied box means 0, so the other box unlocks
+                                            if (Number(v) === needValue) return;
                                             saveRequirement(team, Number(v));
                                         }}
                                         onKeyDown={(e) => {
@@ -970,6 +984,10 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                         type="number"
                                         inputMode="numeric"
                                         min={0}
+                                        disabled={spareLocked}
+                                        title={
+                                            spareLocked ? "Set Need to 0 to enter Spare" : undefined
+                                        }
                                         defaultValue={spareByTeam.get(team.toLowerCase()) ?? ""}
                                         key={`spare-${team}-${spareByTeam.get(team.toLowerCase()) ?? "x"}`}
                                         placeholder="–"
@@ -984,14 +1002,13 @@ export default function BlueTeamView({ collar = "BLUE" }: { collar?: "WHITE" | "
                                             textAlign: "center",
                                             fontWeight: fontWeight.semibold,
                                             color: NAVY,
+                                            ...(spareLocked
+                                                ? { opacity: 0.45, cursor: "not-allowed" }
+                                                : {}),
                                         }}
                                         onBlur={(e) => {
                                             const v = e.target.value;
-                                            if (
-                                                v === "" ||
-                                                Number(v) === spareByTeam.get(team.toLowerCase())
-                                            )
-                                                return;
+                                            if (Number(v) === spareValue) return;
                                             saveSpare(team, Number(v));
                                         }}
                                         onKeyDown={(e) => {

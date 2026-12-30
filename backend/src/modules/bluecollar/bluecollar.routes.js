@@ -784,6 +784,36 @@ router.put(
           message: "teamName and a whole-number requiredCount are required.",
         });
       }
+      // a team has either a need or spare people for a day, never both
+      const kind = teamName.match(/@@(need|spare):(\d{4}-\d{2}-\d{2})$/);
+      if (kind && required > 0) {
+        const other = kind[1] === "need" ? "spare" : "need";
+        const otherName = `${teamName.slice(0, kind.index)}@@${other}:${kind[2]}`;
+        const { data, error: readError } = await supabase
+          .from("blue_team_requirements")
+          .select("team_name, required_count")
+          .eq("organization_id", req.user.organizationId)
+          .like("team_name", `%@@${other}:${kind[2]}`);
+        if (readError) throw readError;
+        const clash = (data || []).some(
+          (r) =>
+            r.team_name.toLowerCase() === otherName.toLowerCase() &&
+            r.required_count > 0,
+        );
+        // a row that already has a value may still be changed (old data)
+        const own = await supabase
+          .from("blue_team_requirements")
+          .select("required_count")
+          .eq("organization_id", req.user.organizationId)
+          .eq("team_name", teamName);
+        if (own.error) throw own.error;
+        if (clash && !(own.data?.[0]?.required_count > 0)) {
+          return res.status(400).json({
+            success: false,
+            message: `Set ${other === "need" ? "Need" : "Spare"} to 0 first.`,
+          });
+        }
+      }
       const { error } = await supabase.from("blue_team_requirements").upsert(
         {
           organization_id: req.user.organizationId,
@@ -920,6 +950,7 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
   try {
     const orgId = req.user.organizationId;
     const { date, teamName, locationId, employeeIds } = req.body || {};
+    const urgent = req.body?.urgent === true;
     const team = clean(teamName);
     const ids = new Set(
       (Array.isArray(employeeIds) ? employeeIds : []).map(String),
@@ -956,7 +987,12 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
     chosen.forEach((p) => {
       const m = norm(p.reportingManager);
       if (!byManager.has(m)) byManager.set(m, []);
-      byManager.get(m).push({ id: String(p.id), name: p.name });
+      // "urgent" is kept on each member, so no database change is needed
+      byManager.get(m).push({
+        id: String(p.id),
+        name: p.name,
+        ...(urgent && { urgent: true }),
+      });
     });
     let sent = 0;
     for (const [manager, members] of byManager) {
@@ -970,6 +1006,17 @@ router.post("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
           base,
           members.map((m) => m.id),
         );
+        // keep a record of an urgent direct assignment, so it shows in history
+        if (urgent) {
+          const { error } = await supabase.from("blue_duty_requests").insert({
+            ...base,
+            approver_email: manager,
+            members,
+            status: "APPROVED",
+            decided_by: String(req.user.userId),
+          });
+          if (error) throw error;
+        }
         continue;
       }
       const { error } = await supabase.from("blue_duty_requests").insert({
@@ -1016,6 +1063,7 @@ router.get("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
       place: locName[r.location_id] || "",
       from: names.get(r.requested_by) || r.requested_by_email,
       members: (r.members || []).map((m) => m.name),
+      urgent: (r.members || []).some((m) => m.urgent),
       status: r.status,
     });
     const rows = list.data || [];
@@ -1026,7 +1074,8 @@ router.get("/duty-requests", authorize(...MANAGER_ROLES), async (req, res) => {
           .filter(
             (r) => r.status === "PENDING" && (admin || r.approver_email === me),
           )
-          .map(shape),
+          .map(shape)
+          .sort((a, b) => b.urgent - a.urgent), // urgent ones on top
         sent: rows
           .filter((r) => r.requested_by === String(req.user.userId))
           .map(shape),
@@ -1083,6 +1132,7 @@ router.get("/duty-history", authorize(...MANAGER_ROLES), async (req, res) => {
       team: r.team_name,
       place: locName[r.location_id] || "",
       members: (r.members || []).map((m) => person(m.id, m.name)),
+      urgent: (r.members || []).some((m) => m.urgent),
       from: byId.get(String(r.requested_by)) || r.requested_by_email,
       status: r.status,
       by:

@@ -11,6 +11,7 @@ type Row = {
     from: string;
     status: "PENDING" | "APPROVED" | "REJECTED" | "DIRECT";
     by: string;
+    urgent?: boolean;
 };
 
 const STATUS = {
@@ -118,7 +119,10 @@ export default function DutyHistory() {
                                             gap: 8,
                                         }}
                                     >
-                                        <b>{r.members.map((m) => m.name).join(", ")}</b>
+                                        <b>
+                                            {r.urgent && "🚨 Urgent · "}
+                                            {r.members.map((m) => m.name).join(", ")}
+                                        </b>
                                         <span
                                             style={{
                                                 background: s.bg,

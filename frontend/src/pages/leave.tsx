@@ -13,12 +13,20 @@ const API = `${import.meta.env.VITE_API_URL}/api/leaves`;
 const CODES = ["EL", "CL", "SL"] as const;
 type Code = (typeof CODES)[number];
 // "SP" (Special Leave) ka balance nahi hota, isliye woh CODES mein nahi hai
-type LeaveType = Code | "SP";
+type Parental = "ML" | "PT";
+type LeaveType = Code | "SP" | Parental;
+type ParentalRules = Record<"maternity" | "paternity", { enabled: boolean; days: number }>;
+const PARENTAL = [
+    { code: "ML" as const, key: "maternity" as const, suggested: 182 },
+    { code: "PT" as const, key: "paternity" as const, suggested: 15 },
+];
 const NAMES: Record<LeaveType, string> = {
     EL: "Earned Leave",
     CL: "Casual Leave",
     SL: "Sick Leave",
     SP: "Special Leave",
+    ML: "Maternity Leave",
+    PT: "Paternity Leave",
 };
 const MONTHS = [
     "January",
@@ -308,6 +316,7 @@ export default function Leave() {
                             <Policy act={act} busy={busy} />
                             <LeaveYearSettings act={act} busy={busy} />
                             <SpecialLeaveSettings act={act} busy={busy} />
+                            <ParentalLeaveSettings act={act} busy={busy} />
                         </>
                     </>
                 )}
@@ -424,13 +433,22 @@ function RequestLeavePanel({
     useEffect(() => {
         getData<SpecialDate[]>("/special").then(setSpecial, () => setSpecial([]));
     }, []);
+    const [rules, setRules] = useState<ParentalRules | null>(null);
+    useEffect(() => {
+        getData<ParentalRules>("/parental").then(setRules, () => setRules(null));
+    }, []);
     const isSpecial = type === "SP";
+    const parental = PARENTAL.find((p) => p.code === type);
     const usable = special.filter((d) => d.working);
 
     const pickType = (next: LeaveType) => {
         setType(next);
         setTypeOpen(false);
         setTouched((t) => ({ ...t, type: true }));
+        if (next === "ML" || next === "PT") {
+            setHalfDay(false);
+            setHalfSession("");
+        }
         // Special Leave ki date list se aati hai, haath se nahi
         if (next === "SP" || isSpecial) {
             setFrom("");
@@ -451,14 +469,14 @@ function RequestLeavePanel({
         setCount({});
         if (!from || !end) return;
         let stale = false; // date badal gayi to purana jawab ignore karo
-        getData<{ days: number }>(`/days?from=${from}&to=${end}`).then(
+        getData<{ days: number }>(`/days?from=${from}&to=${end}&type=${type}`).then(
             (d) => !stale && setCount({ days: d.days }),
             (e) => !stale && setCount({ error: e.message })
         );
         return () => {
             stale = true;
         };
-    }, [from, end]);
+    }, [from, end, type]);
     const total = halfDay && count.days ? 0.5 : count.days;
     // Balance se zyada leave apply nahi ho sakti. Agle saal ki dates ka balance
     // alag hota hai, woh check server karta hai.
@@ -466,14 +484,17 @@ function RequestLeavePanel({
     const over =
         !!type &&
         !isSpecial &&
+        !parental &&
         total !== undefined &&
         total > left &&
         leaveYear(from, mine.yearStartMonth) === leaveYear(mine.today, mine.yearStartMonth);
     // Sick Leave ek baar mein sirf 1 din (server bhi yahi rokta hai)
     const slLimit = type === "SL" && total !== undefined && total > 1;
+    const parentalOver = !!parental && !!total && total > (rules?.[parental.key].days ?? 0);
     const canRequest =
         !busy &&
-        mine.configured &&
+        (mine.configured || !!parental) &&
+        !parentalOver &&
         !!type &&
         !!total &&
         !over &&
@@ -621,7 +642,11 @@ function RequestLeavePanel({
                     )}
 
                     <label
-                        style={{ ...S.muted, display: isSpecial ? "none" : "block", marginTop: 10 }}
+                        style={{
+                            ...S.muted,
+                            display: isSpecial || parental ? "none" : "block",
+                            marginTop: 10,
+                        }}
                     >
                         <input
                             type="checkbox"
@@ -681,6 +706,10 @@ function RequestLeavePanel({
                                         days: b.available,
                                     })),
                                     { code: "SP" as LeaveType, days: usable.length ? 1 : 0 },
+                                    ...PARENTAL.filter((p) => rules?.[p.key].enabled).map((p) => ({
+                                        code: p.code as LeaveType,
+                                        days: rules![p.key].days,
+                                    })),
                                 ].map((o) => (
                                     <button
                                         key={o.code}
@@ -700,7 +729,9 @@ function RequestLeavePanel({
                                         <span>{NAMES[o.code]}</span>
                                         <span style={S.muted}>
                                             {o.days} {o.days > 0 && o.days <= 1 ? "day" : "days"}{" "}
-                                            available
+                                            {o.code === "ML" || o.code === "PT"
+                                                ? "allowed"
+                                                : "available"}
                                         </span>
                                     </button>
                                 ))}
@@ -734,6 +765,12 @@ function RequestLeavePanel({
                                     No Special Leave date is mapped to your profile.
                                 </div>
                             ))}
+                        {parentalOver && parental && (
+                            <div style={error}>
+                                {NAMES[parental.code]} is {rules?.[parental.key].days ?? 0} days at
+                                most.
+                            </div>
+                        )}
                         {touched.type && !type && <div style={error}>Leave type is required</div>}
                         {slLimit && (
                             <div style={error}>
@@ -1706,6 +1743,66 @@ function SpecialLeaveSettings({ act, busy }: { act: Act; busy: boolean }) {
                     </button>
                 </div>
             ))}
+        </div>
+    );
+}
+
+// Maternity / Paternity: offered or not, and for how many days (Global Admin)
+function ParentalLeaveSettings({ act, busy }: { act: Act; busy: boolean }) {
+    const [rules, setRules] = useState<ParentalRules | null>(null);
+    const [error, setError] = useState("");
+
+    useEffect(() => {
+        getData<ParentalRules>("/parental").then(setRules, (e) => setError(e.message));
+    }, []);
+
+    if (!rules) return <div style={S.card}>{error || "Loading…"}</div>;
+
+    return (
+        <div style={S.card}>
+            <Heading icon="ti-users">Maternity and Paternity Leave</Heading>
+            {PARENTAL.map(({ code, key, suggested }) => (
+                <div key={key} style={{ ...S.row, alignItems: "center", marginBottom: 10 }}>
+                    <label style={{ minWidth: 160 }}>
+                        <input
+                            type="checkbox"
+                            checked={rules[key].enabled}
+                            onChange={(e) =>
+                                setRules({
+                                    ...rules,
+                                    [key]: {
+                                        enabled: e.target.checked,
+                                        days: rules[key].days || suggested,
+                                    },
+                                })
+                            }
+                        />{" "}
+                        {NAMES[code]}
+                    </label>
+                    <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        aria-label={`${NAMES[code]} days`}
+                        style={{ ...S.input, width: 90 }}
+                        disabled={!rules[key].enabled}
+                        value={rules[key].days || ""}
+                        onChange={(e) =>
+                            setRules({
+                                ...rules,
+                                [key]: { ...rules[key], days: Number(e.target.value) },
+                            })
+                        }
+                    />
+                    <span style={S.muted}>days</span>
+                </div>
+            ))}
+            <button style={S.btn} disabled={busy} onClick={() => act("/parental", rules, "PUT")}>
+                Save parental leave
+            </button>
+            <div style={{ ...S.muted, marginTop: 8 }}>
+                Days are calendar days, including weekly offs and holidays.
+            </div>
         </div>
     );
 }

@@ -39,6 +39,7 @@ export default function DutyPicker({
     const [picked, setPicked] = useState<string[]>([]);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const [urgent, setUrgent] = useState(false);
 
     // location the search box currently points at ("" until a real one is typed)
     const typed = (query ?? "").trim().toLowerCase();
@@ -103,6 +104,7 @@ export default function DutyPicker({
                     locationId,
                     employeeIds: picked,
                     collar,
+                    urgent,
                 }),
             });
             const json = await res.json();
@@ -186,15 +188,49 @@ export default function DutyPicker({
                     ))}
                 </select>
                 {!people && !error && <p>Loading…</p>}
-                {people && place && (
-                    <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 8 }}>
-                        {free.length
-                            ? "Available staff"
-                            : matching.length
-                              ? "No one is free. All present staff:"
-                              : "No one is available."}
-                    </div>
-                )}
+                <div
+                    style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 8,
+                        marginBottom: 8,
+                    }}
+                >
+                    <span style={{ fontSize: 13, color: "#6b7280" }}>
+                        {people &&
+                            place &&
+                            (free.length
+                                ? "Available staff"
+                                : matching.length
+                                  ? "No one is free. All present staff:"
+                                  : "No one is available.")}
+                    </span>
+                    <label
+                        style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            marginLeft: "auto",
+                            padding: "6px 10px",
+                            border: `1px solid ${urgent ? "#DC2626" : "#e5e7eb"}`,
+                            borderRadius: 8,
+                            background: urgent ? "#FEE2E2" : "#fff",
+                            color: "#B91C1C",
+                            fontSize: 13,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                        }}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={urgent}
+                            onChange={(e) => setUrgent(e.target.checked)}
+                        />
+                        🚨 Urgent
+                    </label>
+                </div>
                 {groups.map((g) => (
                     <div key={g.title}>
                         {g.title && (
@@ -247,7 +283,7 @@ export default function DutyPicker({
                 {error && <p style={{ color: "#dc2626" }}>{error}</p>}
                 <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                     <button type="button" onClick={onClose} style={{ padding: "8px 14px" }}>
-                        Close
+                        Cancel
                     </button>
                     <button
                         type="button"
