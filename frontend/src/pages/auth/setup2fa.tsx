@@ -103,7 +103,12 @@ export default function Setup2FA() {
     }, [user]);
 
     const goHome = () => {
-        window.location.href = user?.role === "CLIENT" ? "/client-dashboard" : "/profile";
+        window.location.href =
+            user?.role === "CLIENT"
+                ? "/client-dashboard"
+                : user?.role === "SUPER_ADMIN"
+                  ? "/onboarding?first=1"
+                  : "/profile";
     };
 
     const logout = async () => {

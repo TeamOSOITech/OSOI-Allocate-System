@@ -34,6 +34,7 @@ const SHARED_PATH = "/shared-with-me";
 const HIDE_SHARED_WITH_ME = true;
 
 const menuItems: MenuItem[] = [
+    { label: "Setup Guide", icon: "ti ti-checklist", path: "/onboarding", roles: SUPER_ADMIN_ONLY },
     // NEW: Home — Holidays + Birthdays (see pages/home.tsx). Points at
     // /report, open to any logged-in user (no requiredRole in App.jsx),
     // and is NORMAL_USER_HOME — so it's shown to every role, not just

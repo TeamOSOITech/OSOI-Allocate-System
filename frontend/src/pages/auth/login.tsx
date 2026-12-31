@@ -93,6 +93,9 @@ const LoginForm = () => {
         // password, because the role string never matched a case.
         switch (userRole) {
             case "SUPER_ADMIN":
+                window.location.href = "/onboarding?first=1";
+                break;
+
             case "OPS_MANAGER":
             case "AUDIT_MANAGER":
             case "PROCESS_LEAD":

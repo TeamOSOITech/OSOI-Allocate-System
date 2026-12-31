@@ -28,6 +28,7 @@ const ResetPassword = lazy(() => import("./pages/auth/resetPassword"));
 // no page behind it.
 const Home = lazy(() => import("./pages/home"));
 const Dashboard = lazy(() => import("./pages/admin/dashboard"));
+const Onboarding = lazy(() => import("./pages/admin/onboarding"));
 const Products = lazy(() => import("./pages/admin/products"));
 const DailyWork = lazy(() => import("./pages/admin/dailywork"));
 const AddUser = lazy(() => import("./pages/admin/adduser"));
@@ -379,6 +380,20 @@ const AppLayout = ({ children, onLogout }) => {
                         landing page, etc.), so it's safe for this to fetch
                         immediately — no risk of firing an authenticated
                         request before there's a session. */}
+                    {user?.role === "SUPER_ADMIN" &&
+                        window.location.pathname !== "/onboarding" &&
+                        sessionStorage.getItem("fromOnboarding") === "1" && (
+                            <a
+                                href="/onboarding"
+                                style={{
+                                    display: "inline-block",
+                                    margin: "8px 0",
+                                    fontWeight: 600,
+                                }}
+                            >
+                                ← Back to setup
+                            </a>
+                        )}
                     <RoleLabelsProvider>{children}</RoleLabelsProvider>
                 </main>
             </div>
@@ -571,6 +586,17 @@ function App() {
                                     >
                                         <AppLayout onLogout={handleLogout}>
                                             <Clients user={user} onLogout={handleLogout} />
+                                        </AppLayout>
+                                    </PrivateRoute>
+                                }
+                            />
+
+                            <Route
+                                path="/onboarding"
+                                element={
+                                    <PrivateRoute requiredRole="SUPER_ADMIN">
+                                        <AppLayout onLogout={handleLogout}>
+                                            <Onboarding />
                                         </AppLayout>
                                     </PrivateRoute>
                                 }

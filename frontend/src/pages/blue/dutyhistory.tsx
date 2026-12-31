@@ -18,7 +18,12 @@ const STATUS = {
     PENDING: { label: "Pending", by: "Waiting for", bg: "#FEF3C7", fg: "#92400E" },
     APPROVED: { label: "Approved", by: "Approved by", bg: "#DCFCE7", fg: "#166534" },
     REJECTED: { label: "Rejected", by: "Rejected by", bg: "#FEE2E2", fg: "#B91C1C" },
-    DIRECT: { label: "Direct assign", by: "Assigned by", bg: "#E0E7FF", fg: "#3730A3" },
+    DIRECT: {
+        label: "Direct assign",
+        by: "Assigned by",
+        bg: "rgba(var(--brand-blue-rgb, 79, 70, 229), 0.12)",
+        fg: "var(--brand-blue, #4F46E5)",
+    },
 };
 
 export default function DutyHistory() {
@@ -45,10 +50,10 @@ export default function DutyHistory() {
 
     const button = {
         padding: "8px 14px",
-        border: "1px solid #C7D2FE",
+        border: "1px solid rgba(var(--brand-blue-rgb, 79, 70, 229), 0.35)",
         borderRadius: 10,
         background: "#fff",
-        color: "#3730A3",
+        color: "var(--brand-blue, #4F46E5)",
         fontWeight: 600,
         fontFamily: "inherit",
         cursor: "pointer",
