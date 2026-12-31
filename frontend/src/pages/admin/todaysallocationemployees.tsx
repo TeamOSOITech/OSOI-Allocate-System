@@ -125,6 +125,9 @@ export default function TodaysAllocationEmployees({
     // now). Anyone missing from here is "default" — Present, or Leave if
     // they're inside a leave period (see effectiveStatus below).
     const [statusByEmployee, setStatusByEmployee] = useState<Record<string, SelectableStatus>>({});
+    const [sessionByEmployee, setSessionByEmployee] = useState<Record<string, "FIRST" | "SECOND">>(
+        {}
+    );
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [toast, setToast] = useState("");
@@ -191,6 +194,13 @@ export default function TodaysAllocationEmployees({
                 }
             });
             setStatusByEmployee(next);
+            setSessionByEmployee(
+                Object.fromEntries(
+                    (json.data || [])
+                        .filter((a: any) => a.halfSession)
+                        .map((a: any) => [a.employeeId, a.halfSession])
+                )
+            );
         } catch (err) {
             console.error("Failed to fetch attendance:", err);
         } finally {
@@ -433,6 +443,13 @@ export default function TodaysAllocationEmployees({
     }, [filteredEmployees, effectiveStatus]);
 
     const handleSave = async () => {
+        const missing = filteredEmployees.filter(
+            (e) => statusByEmployee[e.id] === "HALF_DAY" && !sessionByEmployee[e.id]
+        ).length;
+        if (missing) {
+            showToast(`Choose First half or Second half for ${missing} employee(s).`);
+            return;
+        }
         setSaving(true);
         try {
             // Employees who are only "Leave" because of a leave period (no
@@ -443,6 +460,7 @@ export default function TodaysAllocationEmployees({
                 .map((e) => ({
                     employeeId: e.id,
                     status: effectiveStatus(e.id),
+                    halfSession: sessionByEmployee[e.id],
                 }));
             const res = await authFetch(`${API_BASE}/api/attendance/bulk`, {
                 method: "POST",
@@ -739,7 +757,7 @@ export default function TodaysAllocationEmployees({
                                         </div>
                                     </div>
                                     <div style={styles.colTeam}>{emp.team || "—"}</div>
-                                    <div style={styles.colStatus}>
+                                    <div style={{ ...styles.colStatus, flexWrap: "wrap" }}>
                                         {(Object.keys(STATUS_META) as SelectableStatus[]).map(
                                             (s) => (
                                                 <button
@@ -764,6 +782,35 @@ export default function TodaysAllocationEmployees({
                                                 </button>
                                             )
                                         )}
+                                        {status === "HALF_DAY" &&
+                                            (["FIRST", "SECOND"] as const).map((h) => (
+                                                <button
+                                                    key={h}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setSessionByEmployee((prev) => ({
+                                                            ...prev,
+                                                            [emp.id]: h,
+                                                        }))
+                                                    }
+                                                    style={{
+                                                        ...styles.statusBtn,
+                                                        background:
+                                                            sessionByEmployee[emp.id] === h
+                                                                ? STATUS_META.HALF_DAY.color
+                                                                : "transparent",
+                                                        color:
+                                                            sessionByEmployee[emp.id] === h
+                                                                ? "#fff"
+                                                                : STATUS_META.HALF_DAY.color,
+                                                        border: `1px dashed ${STATUS_META.HALF_DAY.color}`,
+                                                    }}
+                                                >
+                                                    {h === "FIRST"
+                                                        ? "First half leave"
+                                                        : "Second half leave"}
+                                                </button>
+                                            ))}
                                     </div>
                                     <div
                                         style={{

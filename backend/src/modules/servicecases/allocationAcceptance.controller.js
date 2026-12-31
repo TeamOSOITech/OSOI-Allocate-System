@@ -19,6 +19,7 @@ const supabase = require("../../config/supabaseClient");
 const { fetchAll } = require("../../utils/fetchAll");
 const { sendPushToUsers } = require("../../utils/webpush");
 const { startOfTodayISO, upsertCarryoverLog } = require("./caseRollover");
+const { getHeldEmployeeIds } = require("./firstHalfHold");
 const {
   getProductNameMap,
   getClientNameMap,
@@ -1040,35 +1041,46 @@ async function sendAcceptanceReminders() {
     ).toISOString();
     const claimedAt = new Date(nowMs).toISOString();
 
+    // first-half leave today: their 2-hour clock has not finished yet
+    const held = await getHeldEmployeeIds(REMINDER_AFTER_HOURS);
+    const skip = (query, column) =>
+      held.length ? query.not(column, "in", `(${held.join(",")})`) : query;
+
     // CLAIM first (one atomic UPDATE ... RETURNING): whoever claims a row is the
     // only one that mails it, so a restart or a second server never double-mails.
-    const { data: caseRows, error: cErr } = await supabase
-      .from("service_cases")
-      .update({ acceptance_reminder_sent_at: claimedAt })
-      .eq("acceptance_status", "PENDING")
-      .eq("allocation_status", "ALLOCATED")
-      .is("acceptance_reminder_sent_at", null)
-      .not("assigned_employee_id", "is", null)
-      .lte("allocated_at", cutoff)
-      .gte("allocated_at", oldest)
-      .or(NOT_SUBMITTED)
-      .select(
-        "id, organization_id, assigned_employee_id, case_number, product_id, client_id",
-      );
+    const { data: caseRows, error: cErr } = await skip(
+      supabase
+        .from("service_cases")
+        .update({ acceptance_reminder_sent_at: claimedAt })
+        .eq("acceptance_status", "PENDING")
+        .eq("allocation_status", "ALLOCATED")
+        .is("acceptance_reminder_sent_at", null)
+        .not("assigned_employee_id", "is", null)
+        .lte("allocated_at", cutoff)
+        .gte("allocated_at", oldest)
+        .or(NOT_SUBMITTED)
+        .select(
+          "id, organization_id, assigned_employee_id, case_number, product_id, client_id",
+        ),
+      "assigned_employee_id",
+    );
     if (cErr) {
       if (isMissingColumn(cErr)) return warnMissingColumns();
       throw cErr;
     }
 
-    const { data: countRows, error: ctErr } = await supabase
-      .from("service_case_count_allocations")
-      .update({ acceptance_reminder_sent_at: claimedAt })
-      .eq("acceptance_status", "PENDING")
-      .is("acceptance_reminder_sent_at", null)
-      .lte("allocated_at", cutoff)
-      .gte("allocated_at", oldest)
-      .or(NOTHING_DONE)
-      .select("count_id, organization_id, employee_id, quantity");
+    const { data: countRows, error: ctErr } = await skip(
+      supabase
+        .from("service_case_count_allocations")
+        .update({ acceptance_reminder_sent_at: claimedAt })
+        .eq("acceptance_status", "PENDING")
+        .is("acceptance_reminder_sent_at", null)
+        .lte("allocated_at", cutoff)
+        .gte("allocated_at", oldest)
+        .or(NOTHING_DONE)
+        .select("count_id, organization_id, employee_id, quantity"),
+      "employee_id",
+    );
     if (ctErr && !isMissingColumn(ctErr)) throw ctErr;
 
     const cases = caseRows || [];

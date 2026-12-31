@@ -231,92 +231,19 @@ const Onboarding = () => {
                 textAlign: "center",
             }}
         >
-            {/* banner: picture, title, counts */}
+            {/* header */}
             <style>{`.ob-card{transition:transform .2s}.ob-card:hover{transform:translateY(-4px)};transform:translateX(4px)}.ob-btn{transition:transform .15s,filter .15s}.ob-btn:hover{transform:translateY(-2px);filter:brightness(1.05)}@media (prefers-reduced-motion:reduce){.ob-card,.ob-btn{transition:none}.ob-card:hover,.ob-btn:hover{transform:none}}`}</style>
-            <div
-                style={{
-                    ...band,
-                    background: GRADIENT,
-                    padding: "20px 26px",
-                    position: "relative",
-                    overflow: "hidden",
-                }}
-            >
-                {[
-                    { top: -70, right: 380 },
-                    { bottom: -90, left: 180 },
-                ].map((pos, i) => (
-                    <div
-                        key={i}
-                        aria-hidden="true"
-                        style={{
-                            position: "absolute",
-                            width: 180,
-                            height: 180,
-                            borderRadius: "50%",
-                            background: "rgba(255,255,255,0.1)",
-                            pointerEvents: "none",
-                            ...pos,
-                        }}
-                    />
-                ))}
-                <div
-                    aria-hidden="true"
-                    style={{ position: "relative", color: "#fff", lineHeight: 1 }}
-                >
-                    <i className="ti ti-device-laptop" style={{ fontSize: 96 }} />
-                    <i
-                        className="ti ti-list-check"
-                        style={{ position: "absolute", left: 32, top: 26, fontSize: 32 }}
-                    />
-                    <i
-                        className="ti ti-settings"
-                        style={{ position: "absolute", right: -10, top: 14, fontSize: 42 }}
-                    />
-                </div>
-                <div style={{ flex: 1, minWidth: 220, textAlign: "left" }}>
-                    <h2 style={{ margin: "0 0 4px", color: "#fff", fontSize: 24, fontWeight: 800 }}>
-                        Let’s set up your organization
-                    </h2>
-                    <p style={{ margin: 0, color: "rgba(255,255,255,0.9)", fontSize: 14 }}>
-                        Complete the steps below to get started
-                    </p>
-                </div>
-                <div
-                    style={{
-                        ...panel,
-                        display: "flex",
-                        flexWrap: "wrap",
-                        textAlign: "center",
-                        padding: "10px 4px",
-                        position: "relative",
-                    }}
-                >
-                    {steps.slice(0, 4).map((s, i) => (
-                        <div
-                            key={s.title}
-                            style={{
-                                minWidth: 100,
-                                padding: "0 10px",
-                                borderLeft: i ? `1px solid ${tint(0.15)}` : "none",
-                            }}
-                        >
-                            <i
-                                className={`ti ${s.icon}`}
-                                aria-hidden="true"
-                                style={{ fontSize: 22, color: COLORS[i] }}
-                            />
-                            <div style={{ color: NAVY, fontSize: 18, fontWeight: 800 }}>
-                                {counts[s.title] ?? "–"}
-                            </div>
-                            <div style={{ color: MUTED, fontSize: 12 }}>{s.stat}</div>
-                        </div>
-                    ))}
-                </div>
+            <div style={{ textAlign: "left" }}>
+                <h2 style={{ margin: "0 0 2px", color: NAVY, fontSize: 22, fontWeight: 800 }}>
+                    Let’s set up your organization
+                </h2>
+                <p style={{ margin: 0, color: MUTED, fontSize: 14 }}>
+                    Complete the steps below to get started
+                </p>
             </div>
 
             {/* progress */}
-            <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "12px 20px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "12px 0" }}>
                 <div
                     style={{
                         flex: 1,

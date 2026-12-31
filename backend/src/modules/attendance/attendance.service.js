@@ -19,6 +19,7 @@ function mapRow(row) {
     employeeId: row.employee_id,
     attendanceDate: row.attendance_date,
     status: row.status,
+    halfSession: row.half_session || null,
     markedBy: row.marked_by,
     createdAt: row.created_at,
     // true = not a saved row, it comes from a leave period

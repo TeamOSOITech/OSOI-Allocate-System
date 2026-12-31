@@ -12,6 +12,7 @@
 
 const { hasPermission } = require("../../config/permissions");
 const { sendError } = require("../../utils/response");
+const supabase = require("../../config/supabaseClient");
 const attendanceService = require("./attendance.service");
 const punchesService = require("./punches.service");
 const myAttendanceService = require("./myattendance.service");
@@ -64,6 +65,50 @@ async function listAttendance(req, res) {
 // employee row. Upserts on (employee_id, attendance_date) so re-marking
 // a day just overwrites the previous status.
 // ------------------------------------------------------------
+// First / Second half of a Half Day. Kept apart from the main save so that a
+// missing column (SQL not run yet) never breaks attendance marking.
+async function saveHalfSessions(orgId, date, records) {
+  const idsFor = (test) => records.filter(test).map((r) => r.employeeId);
+  const groups = [
+    [
+      "FIRST",
+      idsFor((r) => r.status === "HALF_DAY" && r.halfSession === "FIRST"),
+    ],
+    [
+      "SECOND",
+      idsFor((r) => r.status === "HALF_DAY" && r.halfSession === "SECOND"),
+    ],
+    [null, idsFor((r) => r.status !== "HALF_DAY")],
+  ];
+  for (const [session, ids] of groups) {
+    if (!ids.length) continue;
+    const { error } = await supabase
+      .from("attendance")
+      .update({ half_session: session })
+      .eq("organization_id", orgId)
+      .eq("attendance_date", date)
+      .in("employee_id", ids);
+    if (error) console.error("half_session save failed:", error.message);
+  }
+
+  // Marked first half after a reminder had already gone out: restart the
+  // clock, otherwise the 30-minute return would still run.
+  const first = groups[0][1];
+  if (date !== todayYmdInAppTz() || !first.length) return;
+  for (const [table, column] of [
+    ["service_cases", "assigned_employee_id"],
+    ["service_case_count_allocations", "employee_id"],
+  ]) {
+    const { error } = await supabase
+      .from(table)
+      .update({ acceptance_reminder_sent_at: null })
+      .eq("organization_id", orgId)
+      .eq("acceptance_status", "PENDING")
+      .in(column, first);
+    if (error) console.error("reminder reset failed:", error.message);
+  }
+}
+
 async function bulkMarkAttendance(req, res) {
   try {
     const { date, records } = req.body;
@@ -145,6 +190,8 @@ async function bulkMarkAttendance(req, res) {
     }
 
     const data = await attendanceService.upsertAttendanceRows(rows);
+
+    await saveHalfSessions(req.user.organizationId, date, records);
 
     // LEAVE -> all unsubmitted cases go back to the pool.
     // HALF_DAY -> half of the unsubmitted cases go back.
