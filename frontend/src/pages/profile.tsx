@@ -1195,6 +1195,7 @@ export default function Profile({ onLogout }: ProfileProps) {
     // No saved row for the day = default Present, same as that page.
     // ---------------------------------------------------------------
     const [todayAtt, setTodayAtt] = useState<"PRESENT" | "HALF_DAY" | "LEAVE" | null>(null);
+    const [todayHalf, setTodayHalf] = useState<"FIRST" | "SECOND" | null>(null);
     const attEmployeeId: string | null = employee?.id || viewingId || myId;
     useEffect(() => {
         if (!attEmployeeId) return;
@@ -1214,6 +1215,7 @@ export default function Profile({ onLogout }: ProfileProps) {
                     (a: any) => String(a.employeeId) === String(attEmployeeId)
                 );
                 const st = row?.status;
+                setTodayHalf(row?.halfSession || null);
                 setTodayAtt(
                     st === "LEAVE" || st === "ABSENT"
                         ? "LEAVE"
@@ -3342,8 +3344,12 @@ export default function Profile({ onLogout }: ProfileProps) {
                                     {todayAtt === "PRESENT"
                                         ? "Present"
                                         : todayAtt === "HALF_DAY"
-                                          ? "Half Day"
-                                          : "Leave"}
+                                          ? todayHalf === "FIRST"
+                                              ? "First half leave"
+                                              : todayHalf === "SECOND"
+                                                ? "Second half leave"
+                                                : "Half Day"
+                                          : "Full day leave"}
                                 </span>
                             )}
                             {uploadingPhoto && (
